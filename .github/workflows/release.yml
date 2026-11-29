@@ -1,11 +1,14 @@
 name: Release
 
-# Manual only. A release is a decision, not a consequence of pushing.
+# Pushing a v<version> tag builds and publishes that version. A manual run builds without
+# publishing unless asked, as a dry run of the whole pipeline.
 on:
+  push:
+    tags: ["v*"]
   workflow_dispatch:
     inputs:
       publish:
-        description: "Create a tag and a GitHub Release. Leave false for a dry run."
+        description: "Create the GitHub Release (and the tag, if missing). Leave false for a dry run."
         type: boolean
         default: false
       xcode:
@@ -17,18 +20,40 @@ on:
         type: string
         default: "xcode-27"
 
+permissions:
+  contents: read
+
 concurrency:
-  group: release
+  group: release-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
-  release:
-    runs-on: ${{ inputs.runner }}
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        name: Read VERSION and check it against the tag and the changelog
+        run: |
+          set -euo pipefail
+          version="$(tr -d '[:space:]' < VERSION)"
+          [ -n "${version}" ] || { echo "::error::VERSION is empty"; exit 1; }
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match VERSION ${version}; raise VERSION or retag."
+            exit 1
+          fi
+          # The release notes come from this section, so a missing one would publish empty notes.
+          grep -qx "## ${version}" CHANGELOG.md || { echo "::error::CHANGELOG.md has no '## ${version}' section"; exit 1; }
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+  macos:
+    needs: version
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 90
-    # The repository hands workflows a read only token; creating the release needs write.
-    permissions:
-      contents: write
     env:
+      VERSION: ${{ needs.version.outputs.version }}
       ODH_SIGNING_IDENTITY: ${{ secrets.DEVELOPER_ID_IDENTITY }}
       ODH_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
       ODH_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -42,15 +67,13 @@ jobs:
           set -euo pipefail
           missing=()
           for name in DEVELOPER_ID_P12 DEVELOPER_ID_P12_PASSWORD DEVELOPER_ID_IDENTITY \
-                      ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8 SPARKLE_PRIVATE_KEY; do
-            value="${!name:-}"
-            [ -n "${value}" ] || missing+=("${name}")
+                      ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
+            [ -n "${!name:-}" ] || missing+=("${name}")
           done
           if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::Missing secrets: ${missing[*]}"
+            echo "::error::Missing repository secrets: ${missing[*]}"
             exit 1
           fi
-          echo "All release secrets are present."
         env:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
           DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
@@ -58,37 +81,21 @@ jobs:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
 
       - name: Select Xcode
         run: |
           set -euo pipefail
-          echo "Xcodes on this runner:"
           for app in /Applications/Xcode*.app; do
             echo "  $(basename "${app}")  SDK $(DEVELOPER_DIR="${app}/Contents/Developer" xcrun --sdk macosx --show-sdk-version 2>/dev/null || echo unknown)"
           done
-          # Prefers the major built with locally, and refuses anything below the macOS 26 SDK
-          # whatever is installed, because an older one ships the pre macOS 26 toolbar.
-          scripts/select-xcode.sh "${{ inputs.xcode }}" 26.0 | tee -a "${GITHUB_ENV}"
-          echo "Building with ${XCODE_APP:-the selection above}"
+          # Refuses anything below the macOS 26 SDK, because an older one ships the pre macOS 26
+          # toolbar to users.
+          scripts/select-xcode.sh "${{ inputs.xcode || '27' }}" 26.0 | tee -a "${GITHUB_ENV}"
 
-      - name: Work out the version
-        id: version
-        run: |
-          set -euo pipefail
-          version="$(tr -d '[:space:]' < VERSION)"
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
-          # Monotonic, and derived rather than remembered: Sparkle compares the build number, so a
-          # repeated one hides the update from everyone already installed.
-          echo "ODH_BUILD_NUMBER=$(git rev-list --count HEAD)" >> "${GITHUB_ENV}"
-          if [ "${{ inputs.publish }}" = "true" ]; then
-            if gh release view "v${version}" >/dev/null 2>&1; then
-              echo "::error::v${version} already exists. Raise the version in VERSION first."
-              exit 1
-            fi
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Build number
+        # Monotonic and derived rather than remembered: macOS and any future update feed compare
+        # the build number, so a repeated one hides the new build.
+        run: echo "ODH_BUILD_NUMBER=$(git rev-list --count HEAD)" >> "${GITHUB_ENV}"
 
       - name: Set up a temporary keychain
         run: |
@@ -96,27 +103,20 @@ jobs:
           keychain="${RUNNER_TEMP}/release.keychain-db"
           password="$(uuidgen)"
           echo "ODH_KEYCHAIN=${keychain}" >> "${GITHUB_ENV}"
-
           security create-keychain -p "${password}" "${keychain}"
-          # Without a timeout the keychain relocks partway through a long notarization wait and
-          # codesign starts failing in the middle of the run.
+          # Without a timeout the keychain relocks during a long notarization wait.
           security set-keychain-settings -lut 21600 "${keychain}"
           security unlock-keychain -p "${password}" "${keychain}"
-
           p12="${RUNNER_TEMP}/developer-id.p12"
           ( umask 077 && : > "${p12}" )
           printf '%s' "${DEVELOPER_ID_P12}" | base64 --decode > "${p12}"
           security import "${p12}" -k "${keychain}" -P "${DEVELOPER_ID_P12_PASSWORD}" \
             -T /usr/bin/codesign -T /usr/bin/security
           rm -f "${p12}"
-
-          # The search list has to include it or codesign cannot find the identity at all.
+          # codesign only finds identities in keychains on the search list.
           security list-keychains -d user -s "${keychain}" $(security list-keychains -d user | tr -d '"')
-          # The partition list is what stops codesign stopping to ask for permission. Without it the
-          # run hangs on a prompt nobody can answer.
+          # Stops codesign waiting on a permission prompt nobody can answer.
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${password}" "${keychain}"
-
-          echo "Identities available:"
           security find-identity -v -p codesigning "${keychain}"
         env:
           DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
@@ -132,16 +132,6 @@ jobs:
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
 
-      - name: Import the Sparkle signing key
-        run: |
-          set -euo pipefail
-          key="${RUNNER_TEMP}/sparkle-private-key.txt"
-          ( umask 077 && : > "${key}" )
-          printf '%s' "${SPARKLE_PRIVATE_KEY}" > "${key}"
-          echo "ODH_SPARKLE_KEY_PATH=${key}" >> "${GITHUB_ENV}"
-        env:
-          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
-
       - name: Test
         run: swift test --package-path engine
 
@@ -152,61 +142,122 @@ jobs:
       - name: Install create-dmg
         run: npm install --global create-dmg@8.1.0
 
-      - name: Build, sign, notarize, staple, package, checksum, appcast
+      # In-app updates are off (no SUFeedURL in packaging/Info.plist), so this skips the feed.
+      - name: Build, sign, notarize, staple, package, checksum
         run: scripts/sign-and-notarize.sh
 
-      - name: Compose the release notes
+      - name: Check the packaged app reports the version
         run: |
           set -euo pipefail
-          python3 scripts/release-notes.py "${{ steps.version.outputs.version }}" \
-            > build/release-notes.md
-          wc -l build/release-notes.md
+          mount="$(hdiutil attach -nobrowse -readonly "build/StupidSimulator-${VERSION}.dmg" | tail -1 | cut -f3-)"
+          trap 'hdiutil detach "${mount}" -quiet' EXIT
+          reported="$("${mount}/stupid simulator.app/Contents/MacOS/stupidsim" --version | head -1)"
+          if [ "${reported}" != "${VERSION}" ]; then
+            echo "::error::The packaged stupidsim reports '${reported}', expected ${VERSION}"
+            exit 1
+          fi
+          spctl -a -t open --context context:primary-signature -vv "build/StupidSimulator-${VERSION}.dmg"
 
-      - name: Release candidate artifacts
-        if: ${{ inputs.publish != true }}
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: release-candidate-${{ steps.version.outputs.version }}-${{ github.run_id }}
+          name: macos
           path: |
-            build/*.dmg
+            build/StupidSimulator-${{ needs.version.outputs.version }}.dmg
+            build/StupidSimulator.dmg
             build/SHA256SUMS
-            build/appcast.xml
-            build/release-notes.md
             build/notarization/*.json
-          retention-days: 3
-
-      - name: Publish
-        if: ${{ inputs.publish == true }}
-        run: |
-          set -euo pipefail
-          version="${{ steps.version.outputs.version }}"
-          gh release create "v${version}" \
-            --title "${version}" \
-            --notes-file build/release-notes.md \
-            --latest \
-            build/StupidSimulator-${version}.dmg build/StupidSimulator.dmg build/SHA256SUMS \
-            build/appcast.xml
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      - name: Published artifacts
-        if: ${{ inputs.publish == true }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-${{ steps.version.outputs.version }}
-          path: |
-            build/*.dmg
-            build/SHA256SUMS
-            build/appcast.xml
-            build/release-notes.md
-          retention-days: 90
+          if-no-files-found: error
 
       - name: Clean up
         if: always()
         run: |
-          rm -f "${RUNNER_TEMP}/asc.p8" "${RUNNER_TEMP}/developer-id.p12" \
-                "${RUNNER_TEMP}/sparkle-private-key.txt" || true
-          if [ -n "${ODH_KEYCHAIN:-}" ]; then
-            security delete-keychain "${ODH_KEYCHAIN}" || true
-          fi
+          rm -f "${RUNNER_TEMP}/asc.p8" "${RUNNER_TEMP}/developer-id.p12" || true
+          if [ -n "${ODH_KEYCHAIN:-}" ]; then security delete-keychain "${ODH_KEYCHAIN}" || true; fi
           security list-keychains -d user -s login.keychain-db || true
+
+  linux:
+    needs: version
+    runs-on: ubuntu-24.04
+    container: swift:6.2-noble
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Build prerequisites
+        run: |
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
+            git curl zlib1g-dev clang cmake ninja-build libboost-dev
+      - uses: actions/checkout@v4
+      - name: Build and package stupidsim for Linux
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
+          swift --version
+          scripts/build-linux.sh
+      - name: Check the package reports the version
+        run: |
+          set -euo pipefail
+          name="stupidsim-${VERSION}-linux-x86_64"
+          reported="$("dist/${name}/bin/stupidsim" --version | head -1)"
+          if [ "${reported}" != "${VERSION}" ]; then
+            echo "::error::The Linux stupidsim reports '${reported}', expected ${VERSION}"
+            exit 1
+          fi
+          tar -tzf "dist/${name}.tar.gz"
+          cat "dist/${name}.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64
+          path: |
+            dist/stupidsim-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz
+            dist/stupidsim-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz.sha256
+          if-no-files-found: error
+
+  publish:
+    needs: [version, macos, linux]
+    if: github.event_name == 'push' || inputs.publish
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: v${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Check the assets
+        run: |
+          set -euo pipefail
+          for asset in "StupidSimulator-${VERSION}.dmg" StupidSimulator.dmg SHA256SUMS \
+                       "stupidsim-${VERSION}-linux-x86_64.tar.gz" "stupidsim-${VERSION}-linux-x86_64.tar.gz.sha256"; do
+            test -f "dist/${asset}" || { echo "::error::Missing asset ${asset}"; exit 1; }
+          done
+          (cd dist && sha256sum -c SHA256SUMS && sha256sum -c "stupidsim-${VERSION}-linux-x86_64.tar.gz.sha256")
+      - name: Create the GitHub release
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            echo "::error::Release ${TAG} already exists; delete it or raise the version."
+            exit 1
+          fi
+          python3 scripts/release-notes.py "${VERSION}" > notes.md
+          # A tag push already has its tag; a manual publish tags the commit it built.
+          gh release create "${TAG}" --target "${GITHUB_SHA}" --latest \
+            --title "stupid simulator ${VERSION}" --notes-file notes.md \
+            "dist/StupidSimulator-${VERSION}.dmg" dist/StupidSimulator.dmg dist/SHA256SUMS \
+            "dist/stupidsim-${VERSION}-linux-x86_64.tar.gz" "dist/stupidsim-${VERSION}-linux-x86_64.tar.gz.sha256"
+      - name: Verify the public download
+        run: |
+          set -euo pipefail
+          expected="$(grep ' StupidSimulator.dmg$' dist/SHA256SUMS | cut -d' ' -f1)"
+          actual="$(curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/StupidSimulator.dmg" | sha256sum | cut -d' ' -f1)"
+          [ "${actual}" = "${expected}" ] || { echo "::error::latest StupidSimulator.dmg is ${actual}, expected ${expected}"; exit 1; }
+          echo "latest StupidSimulator.dmg matches ${expected}"

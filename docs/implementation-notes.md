@@ -3,6 +3,15 @@
 What stupid simulator changes relative to upstream [OpenDeviceHub](https://github.com/Mastersam07/OpenDeviceHub) (forked from `dev` at `e50f07f`,
 v0.2.0), and what has been verified where. Newest first.
 
+## Release workflow on a tag push
+
+`.github/workflows/release.yml` now runs on a pushed `v*` tag as well as by hand, in four jobs after
+stupid-ios-dev's: a version check (tag against `VERSION`, and a changelog section), a signed and
+notarized macOS build, a Linux build in a `swift:6.2-noble` container, and a publish job that only
+runs on a tag push or a manual run with `publish` ticked. It no longer needs a Sparkle key, since
+updates are off. Each build checks that the packaged `stupidsim --version` prints the version. Not
+yet run on GitHub: the signing secrets in RELEASING.md are not set.
+
 ## New windows open at the middle of the right edge
 
 A device window with no remembered frame now opens against the right edge of its screen, 12 pt in,

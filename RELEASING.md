@@ -157,8 +157,30 @@ failures in a later macOS.
 
 ## Releasing from GitHub Actions
 
-`.github/workflows/release.yml` (manual, with a `publish` input for a dry run) wraps the same scripts.
-It needs these repository secrets, none of which are set yet:
+`.github/workflows/release.yml` does steps 3 to 6 on GitHub, modelled on stupid-ios-dev's release
+workflow. After step 2, push the tag and it runs:
+
+```sh
+git tag -a v<version> -m "stupid simulator <version>" && git push origin v<version>
+```
+
+- **version** reads `VERSION`, fails if the tag is not `v<version>` or `CHANGELOG.md` has no
+  `## <version>` section.
+- **macos** (runner `xcode-27`) imports the signing identity into a temporary keychain, runs the
+  unit tests, then `scripts/sign-and-notarize.sh`, and checks the packaged `stupidsim --version`.
+- **linux** (container `swift:6.2-noble`) runs `scripts/build-linux.sh`, translator included, and
+  checks the packaged `stupidsim --version`.
+- **publish** checks every checksum, creates the release with the same five assets as a local
+  release, and checks that the latest `StupidSimulator.dmg` download matches `SHA256SUMS`.
+
+Run it by hand (**Actions → Release → Run workflow**) for a dry run that builds everything and keeps
+the artifacts without publishing; tick `publish` to create the release and its tag from the commit
+it built.
+
+The build number is `git rev-list --count HEAD`. Use the same for a local release, so the two never
+go backwards against each other.
+
+It needs these repository secrets:
 
 | Secret | Contents |
 |---|---|
@@ -168,9 +190,6 @@ It needs these repository secrets, none of which are set yet:
 | `ASC_KEY_ID` | App Store Connect key ID |
 | `ASC_ISSUER_ID` | App Store Connect issuer ID |
 | `ASC_KEY_P8` | the contents of the `.p8` private key |
-| `SPARKLE_PRIVATE_KEY` | the update signing private key, once updates are on |
 
-The workflow currently also imports a Sparkle key and generates a feed, so it needs adjusting before
-it can release this fork while updates are off. It runs on a pinned runner image and asks for a
-preferred Xcode major, falling back to the newest Xcode with a macOS 26.0 SDK or newer: the linked SDK
-decides whether AppKit draws the current window appearance.
+Updates are off, so it signs no update feed. Turning them on means adding the Sparkle key as a
+secret and `appcast.xml` to the published assets.
