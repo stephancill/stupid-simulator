@@ -19,7 +19,7 @@ public final class DeviceWindowManager {
     // Nil in tests, which run many managers in one process and would otherwise lock each other out,
     // and lock out a copy of the app the developer has open.
     private let claims: DeviceWindowClaims?
-    private let placementGap: CGFloat = 12
+    private let placementMargin: CGFloat = 12
 
     public init(
         frameStore: WindowFrameStore = WindowFrameStore(),
@@ -132,11 +132,10 @@ public final class DeviceWindowManager {
         if let window = controller.window {
             if frameStore.frame(for: device.udid) == nil {
                 let visible = (window.screen ?? NSScreen.main)?.visibleFrame ?? .zero
-                window.setFrameOrigin(WindowPlacement.nextOrigin(
+                window.setFrameOrigin(WindowPlacement.origin(
                     for: window.frame.size,
-                    placed: placedFrames(excluding: device.udid),
                     in: visible,
-                    gap: placementGap
+                    margin: placementMargin
                 ))
             }
             window.makeKeyAndOrderFront(nil)
@@ -254,12 +253,6 @@ public final class DeviceWindowManager {
             guard let failure else { return }
             self?.report("\(udid) could not be shut down: \(failure)")
         }
-    }
-
-    private func placedFrames(excluding udid: String) -> [CGRect] {
-        controllers
-            .filter { $0.key != udid }
-            .compactMap { $0.value.window?.frame }
     }
 
     /// Called after a window has closed, so anything held per device can be let go of.

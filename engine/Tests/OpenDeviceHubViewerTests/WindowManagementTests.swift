@@ -7,43 +7,27 @@ private let phone = CGSize(width: 402, height: 906)
 private let pad = CGSize(width: 744, height: 1165)
 
 final class WindowPlacementTests: XCTestCase {
-    func testTheFirstWindowGoesToTheTopLeft() {
-        let origin = WindowPlacement.nextOrigin(for: phone, placed: [], in: visible, gap: 12)
-        XCTAssertEqual(origin, CGPoint(x: 0, y: 957 - 906))
+    func testAWindowGoesToTheMiddleOfTheRightEdge() {
+        let origin = WindowPlacement.origin(for: CGSize(width: 402, height: 700), in: visible, margin: 12)
+        XCTAssertEqual(origin, CGPoint(x: 1512 - 12 - 402, y: 128.5))
     }
 
-    func testTheSecondWindowGoesToTheRightOfTheFirst() {
-        let first = CGRect(origin: CGPoint(x: 0, y: 51), size: phone)
-        let origin = WindowPlacement.nextOrigin(for: phone, placed: [first], in: visible, gap: 12)
-        XCTAssertEqual(origin.x, 414)
-        XCTAssertEqual(origin.y, 51)
+    func testItRespectsAScreenThatDoesNotStartAtZero() {
+        let second = CGRect(x: 1512, y: 100, width: 1920, height: 1055)
+        let origin = WindowPlacement.origin(for: phone, in: second, margin: 12)
+        XCTAssertEqual(origin.x, 1512 + 1920 - 12 - 402)
+        XCTAssertEqual(origin.y + phone.height / 2, second.midY)
     }
 
-    func testWindowsDoNotOverlapWhenTheyFitSideBySide() {
-        var placed: [CGRect] = []
-        for _ in 0..<3 {
-            let origin = WindowPlacement.nextOrigin(for: phone, placed: placed, in: visible, gap: 12)
-            placed.append(CGRect(origin: origin, size: phone))
-        }
-        for (i, a) in placed.enumerated() {
-            for b in placed[(i + 1)...] {
-                XCTAssertFalse(a.intersects(b), "\(a) overlaps \(b)")
-            }
-        }
+    func testAWindowTallerThanTheScreenKeepsItsTopOnScreen() {
+        let origin = WindowPlacement.origin(for: pad, in: visible, margin: 12)
+        XCTAssertEqual(origin.y + pad.height, visible.maxY)
     }
 
-    func testItWrapsToANewRowWhenThereIsNoWidthLeft() {
-        let a = CGRect(origin: CGPoint(x: 0, y: -208), size: pad)
-        let b = CGRect(origin: CGPoint(x: 756, y: -208), size: pad)
-        let origin = WindowPlacement.nextOrigin(for: pad, placed: [a, b], in: visible, gap: 12)
-        XCTAssertEqual(origin.x, 0, "a wrapped window starts at the left edge")
-        XCTAssertLessThan(origin.y, a.minY, "and sits below the existing row")
-    }
-
-    func testAWindowWiderThanTheScreenStillGetsAnOrigin() {
+    func testAWindowWiderThanTheScreenStartsAtTheLeftEdge() {
         let huge = CGSize(width: 2000, height: 900)
-        let origin = WindowPlacement.nextOrigin(for: huge, placed: [], in: visible, gap: 12)
-        XCTAssertEqual(origin, CGPoint(x: 0, y: 57))
+        let origin = WindowPlacement.origin(for: huge, in: visible, margin: 12)
+        XCTAssertEqual(origin.x, 0)
     }
 }
 

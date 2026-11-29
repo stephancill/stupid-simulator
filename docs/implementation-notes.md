@@ -3,6 +3,14 @@
 What stupid simulator changes relative to upstream [OpenDeviceHub](https://github.com/Mastersam07/OpenDeviceHub) (forked from `dev` at `e50f07f`,
 v0.2.0), and what has been verified where. Newest first.
 
+## New windows open at the middle of the right edge
+
+A device window with no remembered frame now opens against the right edge of its screen, 12 pt in,
+centred vertically (`WindowPlacement.origin`). It no longer tiles: the old layout put windows in rows
+from the top left and wrapped later ones below the earlier ones. Every new window goes to the same
+spot, so several new windows stack there until moved. A window taller than the screen keeps its top
+on screen, and one wider than the screen starts at the left edge. A remembered frame still wins.
+
 ## Apple TV from the command line
 
 tvOS simulators can now be driven and read by `stupidsim`. The viewer still does not show them.
