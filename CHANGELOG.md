@@ -3,6 +3,12 @@
 The appcast generator reads this file. Each release is a `## <version>` heading, and everything
 under it until the next heading becomes that version's release notes in the update feed.
 
+## 0.8.10
+
+- New simulator windows open at the middle of the right edge of the screen, instead of being laid
+  out in rows that pushed later windows below earlier ones. A window you have moved still reopens
+  where you left it.
+
 ## 0.8.9
 
 - Apple TV simulators can be driven from the command line:
