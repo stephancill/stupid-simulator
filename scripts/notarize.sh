@@ -23,6 +23,15 @@ artifact="${1:-}"
 [ -n "${artifact}" ] || { echo "Usage: $0 <artifact>" >&2; exit 1; }
 [ -e "${artifact}" ] || { echo "No artifact at ${artifact}" >&2; exit 1; }
 
+# Through a stupid vault Developer ID release session: vault-codesign zips a bundle, submits it with
+# the vault's App Store Connect key, waits, prints Apple's log when it is not accepted, and staples.
+if [ "${ODH_SIGNER:-codesign}" = vault ]; then
+  echo "Submitting $(basename "${artifact}") through the vault session"
+  vault-codesign notarize --staple "${artifact}"
+  xcrun stapler validate "${artifact}"
+  exit 0
+fi
+
 key_id="${ODH_ASC_KEY_ID:-}"
 issuer="${ODH_ASC_ISSUER_ID:-}"
 [ -n "${key_id}" ] && [ -n "${issuer}" ] || {

@@ -52,35 +52,20 @@ jobs:
     needs: version
     runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 90
+    # The run proves who it is to stupid vault with its OIDC token; the vault holds the Developer ID
+    # key and the App Store Connect key, and signs and notarizes for an approved session.
+    permissions:
+      contents: read
+      id-token: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
-      ODH_SIGNING_IDENTITY: ${{ secrets.DEVELOPER_ID_IDENTITY }}
-      ODH_ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-      ODH_ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ODH_SIGNER: vault
+      # The vault-codesign revision (stephancill/stupid-vault, tools/vault-codesign) to build.
+      VAULT_CODESIGN_REV: ${{ vars.VAULT_CODESIGN_REV || 'main' }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Check the secrets are all present
-        run: |
-          set -euo pipefail
-          missing=()
-          for name in DEVELOPER_ID_P12 DEVELOPER_ID_P12_PASSWORD DEVELOPER_ID_IDENTITY \
-                      ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_P8; do
-            [ -n "${!name:-}" ] || missing+=("${name}")
-          done
-          if [ "${#missing[@]}" -gt 0 ]; then
-            echo "::error::Missing repository secrets: ${missing[*]}"
-            exit 1
-          fi
-        env:
-          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
-          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
-          DEVELOPER_ID_IDENTITY: ${{ secrets.DEVELOPER_ID_IDENTITY }}
-          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
-          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
 
       - name: Select Xcode
         run: |
@@ -97,40 +82,23 @@ jobs:
         # the build number, so a repeated one hides the new build.
         run: echo "ODH_BUILD_NUMBER=$(git rev-list --count HEAD)" >> "${GITHUB_ENV}"
 
-      - name: Set up a temporary keychain
-        run: |
-          set -euo pipefail
-          keychain="${RUNNER_TEMP}/release.keychain-db"
-          password="$(uuidgen)"
-          echo "ODH_KEYCHAIN=${keychain}" >> "${GITHUB_ENV}"
-          security create-keychain -p "${password}" "${keychain}"
-          # Without a timeout the keychain relocks during a long notarization wait.
-          security set-keychain-settings -lut 21600 "${keychain}"
-          security unlock-keychain -p "${password}" "${keychain}"
-          p12="${RUNNER_TEMP}/developer-id.p12"
-          ( umask 077 && : > "${p12}" )
-          printf '%s' "${DEVELOPER_ID_P12}" | base64 --decode > "${p12}"
-          security import "${p12}" -k "${keychain}" -P "${DEVELOPER_ID_P12_PASSWORD}" \
-            -T /usr/bin/codesign -T /usr/bin/security
-          rm -f "${p12}"
-          # codesign only finds identities in keychains on the search list.
-          security list-keychains -d user -s "${keychain}" $(security list-keychains -d user | tr -d '"')
-          # Stops codesign waiting on a permission prompt nobody can answer.
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${password}" "${keychain}"
-          security find-identity -v -p codesigning "${keychain}"
-        env:
-          DEVELOPER_ID_P12: ${{ secrets.DEVELOPER_ID_P12 }}
-          DEVELOPER_ID_P12_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+      - name: Resolve the vault-codesign revision
+        id: signer
+        run: echo "sha=$(git ls-remote https://github.com/stephancill/stupid-vault.git "${VAULT_CODESIGN_REV}" | cut -f1 | head -1 | grep . || echo "${VAULT_CODESIGN_REV}")" >> "${GITHUB_OUTPUT}"
 
-      - name: Write the notarization key
+      - name: Cache vault-codesign
+        id: signer-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/vault-codesign
+          key: vault-codesign-${{ runner.os }}-${{ runner.arch }}-${{ steps.signer.outputs.sha }}
+
+      - name: Build vault-codesign
+        if: steps.signer-cache.outputs.cache-hit != 'true'
         run: |
-          set -euo pipefail
-          key="${RUNNER_TEMP}/asc.p8"
-          ( umask 077 && : > "${key}" )
-          printf '%s' "${ASC_KEY_P8}" > "${key}"
-          echo "ODH_ASC_KEY_PATH=${key}" >> "${GITHUB_ENV}"
-        env:
-          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          cargo install --locked --git https://github.com/stephancill/stupid-vault.git \
+            --rev "${{ steps.signer.outputs.sha }}" vault-codesign
+          vault-codesign --version
 
       - name: Test
         run: swift test --package-path engine
@@ -142,9 +110,23 @@ jobs:
       - name: Install create-dmg
         run: npm install --global create-dmg@8.1.0
 
+      # Built before the session is asked for, so the approval prompt arrives when signing is next
+      # and the session's 45 minutes go to signing and notarizing.
+      - name: Build the app
+        run: scripts/build-app.sh release
+
+      - name: Ask stupid vault for a Developer ID session
+        run: |
+          bundle_id="$(/usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "build/stupid simulator.app/Contents/Info.plist")"
+          scripts/vault-session.sh open "${bundle_id}" "${VERSION}" "${ODH_BUILD_NUMBER}"
+
       # In-app updates are off (no SUFeedURL in packaging/Info.plist), so this skips the feed.
-      - name: Build, sign, notarize, staple, package, checksum
+      - name: Sign, notarize, staple, package, checksum
         run: scripts/sign-and-notarize.sh
+
+      - name: Close the vault session
+        if: always()
+        run: scripts/vault-session.sh close
 
       - name: Check the packaged app reports the version
         run: |
@@ -157,6 +139,7 @@ jobs:
             exit 1
           fi
           spctl -a -t open --context context:primary-signature -vv "build/StupidSimulator-${VERSION}.dmg"
+          spctl -a -vv "${mount}/stupid simulator.app"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -165,15 +148,7 @@ jobs:
             build/StupidSimulator-${{ needs.version.outputs.version }}.dmg
             build/StupidSimulator.dmg
             build/SHA256SUMS
-            build/notarization/*.json
           if-no-files-found: error
-
-      - name: Clean up
-        if: always()
-        run: |
-          rm -f "${RUNNER_TEMP}/asc.p8" "${RUNNER_TEMP}/developer-id.p12" || true
-          if [ -n "${ODH_KEYCHAIN:-}" ]; then security delete-keychain "${ODH_KEYCHAIN}" || true; fi
-          security list-keychains -d user -s login.keychain-db || true
 
   linux:
     needs: version

@@ -166,8 +166,12 @@ git tag -a v<version> -m "stupid simulator <version>" && git push origin v<versi
 
 - **version** reads `VERSION`, fails if the tag is not `v<version>` or `CHANGELOG.md` has no
   `## <version>` section.
-- **macos** (runner `xcode-27`) imports the signing identity into a temporary keychain, runs the
-  unit tests, then `scripts/sign-and-notarize.sh`, and checks the packaged `stupidsim --version`.
+- **macos** (runner `xcode-27`) runs the unit tests, builds the app, then asks stupid vault for a
+  Developer ID release session (`scripts/vault-session.sh`) and waits up to 10 minutes for you to
+  approve it in the vault app. Once approved, `scripts/sign-and-notarize.sh` runs with
+  `ODH_SIGNER=vault`: `vault-codesign` signs, notarizes and staples through the session, and
+  `xcrun stapler validate` checks each ticket. The session is
+  closed at the end of the job whatever happened.
 - **linux** (container `swift:6.2-noble`) runs `scripts/build-linux.sh` and
   checks the packaged `stupidsim --version`.
 - **publish** checks every checksum, creates the release with the same five assets as a local
@@ -180,16 +184,20 @@ it built.
 The build number is `git rev-list --count HEAD`. Use the same for a local release, so the two never
 go backwards against each other.
 
-It needs these repository secrets:
+No signing key or App Store Connect key is stored in GitHub. stupid vault holds both, and the job
+proves who it is with its GitHub OIDC token. It needs, once, in the vault app:
 
-| Secret | Contents |
-|---|---|
-| `DEVELOPER_ID_IDENTITY` | the full identity string, `Developer ID Application: Name (TEAMID)` |
-| `DEVELOPER_ID_P12` | that identity exported as a `.p12`, base64 encoded |
-| `DEVELOPER_ID_P12_PASSWORD` | the password used for that export |
-| `ASC_KEY_ID` | App Store Connect key ID |
-| `ASC_ISSUER_ID` | App Store Connect issuer ID |
-| `ASC_KEY_P8` | the contents of the `.p8` private key |
+1. **Accounts → apple-developer-id**: the team ID, an App Store Connect team key (the release key
+   works; the Developer role can notarize) and the Developer ID Application private key as PKCS#8
+   PEM. The form finds the matching certificate in App Store Connect.
+2. **Releases → Add policy**: repository `stephancill/stupid-simulator`, workflow file
+   `.github/workflows/release.yml`, kind **Developer ID**, ref `refs/tags/v*` (tag pushes), bundle
+   `net.stupidtech.stupidsimulator`. Confirm it with your passkey. A manual run from `main` needs a
+   second policy with ref `refs/heads/main`.
+
+Then approve each run's session when the vault notifies you. `vault-codesign` (the vault repository's
+`tools/vault-codesign`) is built on the runner from the vault's `main`, or the revision in the
+repository variable `VAULT_CODESIGN_REV`, and cached per revision.
 
 Updates are off, so it signs no update feed. Turning them on means adding the Sparkle key as a
 secret and `appcast.xml` to the published assets.

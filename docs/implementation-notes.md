@@ -3,14 +3,22 @@
 What stupid simulator changes relative to upstream [OpenDeviceHub](https://github.com/Mastersam07/OpenDeviceHub) (forked from `dev` at `e50f07f`,
 v0.2.0), and what has been verified where. Newest first.
 
-## Release workflow on a tag push
+## Release workflow on a tag push, signed through stupid vault
 
-`.github/workflows/release.yml` now runs on a pushed `v*` tag as well as by hand, in four jobs after
+`.github/workflows/release.yml` runs on a pushed `v*` tag as well as by hand, in four jobs after
 stupid-ios-dev's: a version check (tag against `VERSION`, and a changelog section), a signed and
 notarized macOS build, a Linux build in a `swift:6.2-noble` container, and a publish job that only
-runs on a tag push or a manual run with `publish` ticked. It no longer needs a Sparkle key, since
-updates are off. Each build checks that the packaged `stupidsim --version` prints the version. Not
-yet run on GitHub: the signing secrets in RELEASING.md are not set.
+runs on a tag push or a manual run with `publish` ticked. Each build checks that the packaged
+`stupidsim --version` prints the version.
+
+The macOS job holds no keys. It asks stupid vault for a Developer ID release session with its GitHub
+OIDC token (`scripts/vault-session.sh`), waits for a passkey approval in the vault app, and runs
+`scripts/sign-and-notarize.sh` with `ODH_SIGNER=vault`. `sign-app.sh`, `package-dmg.sh` and
+`notarize.sh` then call `vault-codesign` (rcodesign's library, in the vault repository under
+`tools/vault-codesign`) instead of `codesign` and `notarytool`; without `ODH_SIGNER=vault` they sign
+with a keychain identity as before. `vault-codesign` signs the nested code itself with the hardened
+runtime and a secure timestamp: twelve signatures for the app (Sparkle's binaries are universal) and
+one for the DMG.
 
 ## New windows open at the middle of the right edge
 

@@ -40,7 +40,9 @@ made="$(find "${staging}" -maxdepth 1 -name '*.dmg' -print -quit)"
 rm -f "${dmg}"
 mv "${made}" "${dmg}"
 
-if [ -n "${ODH_SIGNING_IDENTITY:-}" ]; then
+if [ "${ODH_SIGNER:-codesign}" = vault ]; then
+  vault-codesign sign "${dmg}" >&2
+elif [ -n "${ODH_SIGNING_IDENTITY:-}" ]; then
   codesign --force --timestamp --sign "${ODH_SIGNING_IDENTITY}" "${dmg}"
 fi
 

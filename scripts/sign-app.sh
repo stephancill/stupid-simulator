@@ -18,7 +18,11 @@ app="${1:-${repo_root}/build/stupid simulator.app}"
 identity="${ODH_SIGNING_IDENTITY:-}"
 entitlements="${ODH_ENTITLEMENTS:-}"
 
-if [ -z "${identity}" ]; then
+# ODH_SIGNER=vault signs through a stupid vault Developer ID release session (VAULT_RELEASE_SESSION)
+# with vault-codesign, which signs the nested code itself, inside out, with the hardened runtime and
+# a secure timestamp. Anything else signs with codesign and a keychain identity.
+signer="${ODH_SIGNER:-codesign}"
+if [ "${signer}" != vault ] && [ -z "${identity}" ]; then
   echo "Set ODH_SIGNING_IDENTITY to a Developer ID Application identity." >&2
   echo "Available:" >&2
   security find-identity -v -p codesigning | grep "Developer ID Application" >&2 || true
@@ -41,20 +45,25 @@ sign() {
 }
 
 echo "Signing ${app}"
-echo "Identity: ${identity}"
+if [ "${signer}" = vault ]; then
+  echo "Signer: vault-codesign (stupid vault session)"
+  vault-codesign sign "${app}" ${entitlements:+--entitlements "${entitlements}"}
+else
+  echo "Identity: ${identity}"
 
-# Deepest first. The XPC services sit inside Sparkle's versioned directory, so they are sealed
-# before anything that contains them.
-sign "${sparkle}/Versions/B/XPCServices/Downloader.xpc"
-sign "${sparkle}/Versions/B/XPCServices/Installer.xpc"
-sign "${sparkle}/Versions/B/Autoupdate"
-sign "${sparkle}/Versions/B/Updater.app"
-sign "${sparkle}/Versions/B"
-# The command line tool is a separate Mach-O beside the app's own executable, so it carries its own
-# signature rather than being covered by the app's.
-sign "${app}/Contents/MacOS/stupidsim"
-# Last, which seals everything above.
-sign "${app}"
+  # Deepest first. The XPC services sit inside Sparkle's versioned directory, so they are sealed
+  # before anything that contains them.
+  sign "${sparkle}/Versions/B/XPCServices/Downloader.xpc"
+  sign "${sparkle}/Versions/B/XPCServices/Installer.xpc"
+  sign "${sparkle}/Versions/B/Autoupdate"
+  sign "${sparkle}/Versions/B/Updater.app"
+  sign "${sparkle}/Versions/B"
+  # The command line tool is a separate Mach-O beside the app's own executable, so it carries its own
+  # signature rather than being covered by the app's.
+  sign "${app}/Contents/MacOS/stupidsim"
+  # Last, which seals everything above.
+  sign "${app}"
+fi
 
 echo
 echo "Verifying"

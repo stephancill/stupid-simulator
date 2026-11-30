@@ -11,6 +11,8 @@
 #
 # Usage: ODH_SIGNING_IDENTITY=... ODH_ASC_KEY_ID=... ODH_ASC_ISSUER_ID=... \
 #        ODH_ASC_KEY_PATH=... scripts/sign-and-notarize.sh
+#    or: ODH_SIGNER=vault VAULT_RELEASE_SESSION=<session url> scripts/sign-and-notarize.sh
+#        (stupid vault holds the keys; vault-codesign on PATH)
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "$0")/.." && pwd)"
