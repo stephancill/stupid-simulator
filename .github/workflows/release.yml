@@ -190,7 +190,7 @@ jobs:
         run: |
           apt-get update -qq
           DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-            git curl zlib1g-dev clang cmake ninja-build libboost-dev
+            git curl zlib1g-dev
       - uses: actions/checkout@v4
       - name: Build and package stupidsim for Linux
         run: |
