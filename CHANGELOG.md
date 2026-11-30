@@ -3,7 +3,7 @@
 The appcast generator reads this file. Each release is a `## <version>` heading, and everything
 under it until the next heading becomes that version's release notes in the update feed.
 
-## Unreleased
+## 0.8.11
 
 - On Linux, stupidsim now uses x86Sim 0.7.4. In Claude Code cloud sessions and other Firecracker
   VMs, Safari and apps' web views reach servers again: before, the connection opened but the
