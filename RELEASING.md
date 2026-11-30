@@ -168,7 +168,7 @@ git tag -a v<version> -m "stupid simulator <version>" && git push origin v<versi
   `## <version>` section.
 - **macos** (runner `xcode-27`) imports the signing identity into a temporary keychain, runs the
   unit tests, then `scripts/sign-and-notarize.sh`, and checks the packaged `stupidsim --version`.
-- **linux** (container `swift:6.2-noble`) runs `scripts/build-linux.sh`, translator included, and
+- **linux** (container `swift:6.2-noble`) runs `scripts/build-linux.sh` and
   checks the packaged `stupidsim --version`.
 - **publish** checks every checksum, creates the release with the same five assets as a local
   release, and checks that the latest `StupidSimulator.dmg` download matches `SHA256SUMS`.
