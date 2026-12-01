@@ -9,8 +9,9 @@
 # vault app.
 #
 #   scripts/vault-session.sh open <bundle id> <version> <build number>
-#       waits for approval (up to 10 minutes), then appends VAULT_RELEASE_SESSION to $GITHUB_ENV,
-#       masked in the log
+#       waits for approval (up to VAULT_APPROVAL_WAIT_MINUTES, default 45, and never past the
+#       vault's own approval deadline), then appends VAULT_RELEASE_SESSION to $GITHUB_ENV, masked in
+#       the log
 #   scripts/vault-session.sh close
 #       closes the session in $VAULT_RELEASE_SESSION, if any
 set -euo pipefail
@@ -53,7 +54,10 @@ open_session() {
   }
   echo "Asked stupid vault for Developer ID session ${session_id}; approve it in the vault app."
 
-  deadline=$((SECONDS + 600))
+  # The vault keeps a request open for hours; the run waits as long as a job can afford.
+  wait_minutes="${VAULT_APPROVAL_WAIT_MINUTES:-45}"
+  deadline=$((SECONDS + wait_minutes * 60))
+  next_reminder=$((SECONDS + 300))
   while [ "${SECONDS}" -lt "${deadline}" ]; do
     # A fresh token each time: GitHub's expire within minutes.
     reply="$(vault_call "${vault}/v1/release/sessions/${session_id}" \
@@ -71,14 +75,20 @@ open_session() {
         echo "Session ${session_id} approved."
         return
         ;;
-      PENDING_APPROVAL) sleep 5 ;;
+      PENDING_APPROVAL)
+        if [ "${SECONDS}" -ge "${next_reminder}" ]; then
+          echo "Still waiting for approval of ${session_id} ($(((deadline - SECONDS) / 60)) minutes left)."
+          next_reminder=$((SECONDS + 300))
+        fi
+        sleep 5
+        ;;
       *)
         echo "Session ${session_id} ended as ${status} without approval." >&2
         exit 1
         ;;
     esac
   done
-  echo "Session ${session_id} was not approved within 10 minutes." >&2
+  echo "Session ${session_id} was not approved within ${wait_minutes} minutes." >&2
   exit 1
 }
 

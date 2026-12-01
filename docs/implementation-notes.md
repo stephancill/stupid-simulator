@@ -20,6 +20,10 @@ with a keychain identity as before. `vault-codesign` signs the nested code itsel
 runtime and a secure timestamp: twelve signatures for the app (Sparkle's binaries are universal) and
 one for the DMG.
 
+The job waits up to 45 minutes for the approval (`VAULT_APPROVAL_WAIT_MINUTES`); the vault itself
+keeps a request open for hours. Ten minutes, the first wait, was too short in practice. The built
+`vault-codesign` is cached as soon as it is built, so a run that fails later does not rebuild it.
+
 ## New windows open at the middle of the right edge
 
 A device window with no remembered frame now opens against the right edge of its screen, 12 pt in,

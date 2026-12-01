@@ -51,7 +51,8 @@ jobs:
   macos:
     needs: version
     runs-on: ${{ inputs.runner || 'xcode-27' }}
-    timeout-minutes: 90
+    # Up to 45 minutes of it can be waiting for the vault approval.
+    timeout-minutes: 120
     # The run proves who it is to stupid vault with its OIDC token; the vault holds the Developer ID
     # key and the App Store Connect key, and signs and notarizes for an approved session.
     permissions:
@@ -86,9 +87,9 @@ jobs:
         id: signer
         run: echo "sha=$(git ls-remote https://github.com/stephancill/stupid-vault.git "${VAULT_CODESIGN_REV}" | cut -f1 | head -1 | grep . || echo "${VAULT_CODESIGN_REV}")" >> "${GITHUB_OUTPUT}"
 
-      - name: Cache vault-codesign
+      - name: Restore vault-codesign
         id: signer-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: ~/.cargo/bin/vault-codesign
           key: vault-codesign-${{ runner.os }}-${{ runner.arch }}-${{ steps.signer.outputs.sha }}
@@ -99,6 +100,15 @@ jobs:
           cargo install --locked --git https://github.com/stephancill/stupid-vault.git \
             --rev "${{ steps.signer.outputs.sha }}" vault-codesign
           vault-codesign --version
+
+      # Saved straight away rather than at the end of the job, so a run that fails later (an
+      # approval that never came) does not cost the next one the build.
+      - name: Save vault-codesign
+        if: steps.signer-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cargo/bin/vault-codesign
+          key: ${{ steps.signer-cache.outputs.cache-primary-key }}
 
       - name: Test
         run: swift test --package-path engine
