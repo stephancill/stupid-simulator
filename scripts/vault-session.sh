@@ -9,9 +9,10 @@
 # vault app.
 #
 #   scripts/vault-session.sh open <bundle id> <version> <build number>
-#       waits for approval (up to VAULT_APPROVAL_WAIT_MINUTES, default 45, and never past the
-#       vault's own approval deadline), then appends VAULT_RELEASE_SESSION to $GITHUB_ENV, masked in
-#       the log
+#       waits for approval (until the vault's own approval deadline, at most
+#       VAULT_APPROVAL_WAIT_MINUTES, default 315: a GitHub-hosted job is stopped after 6 hours, and
+#       building before and signing after need the rest), then appends VAULT_RELEASE_SESSION to
+#       $GITHUB_ENV, masked in the log
 #   scripts/vault-session.sh close
 #       closes the session in $VAULT_RELEASE_SESSION, if any
 set -euo pipefail
@@ -54,10 +55,17 @@ open_session() {
   }
   echo "Asked stupid vault for Developer ID session ${session_id}; approve it in the vault app."
 
-  # The vault keeps a request open for hours; the run waits as long as a job can afford.
-  wait_minutes="${VAULT_APPROVAL_WAIT_MINUTES:-45}"
+  # As long as the vault keeps the request open (6 hours), up to what the job can afford.
+  wait_minutes="${VAULT_APPROVAL_WAIT_MINUTES:-315}"
+  vault_expires="$(jq -r '.approval_expires_at // empty' <<<"${created}")"
+  if [ -n "${vault_expires}" ]; then
+    vault_left=$(( $(date -u -j -f "%Y-%m-%dT%H:%M:%S" "${vault_expires%%.*}" +%s 2>/dev/null \
+      || date -u -d "${vault_expires}" +%s) - $(date -u +%s) ))
+    [ "${vault_left}" -lt $((wait_minutes * 60)) ] && wait_minutes=$((vault_left / 60))
+  fi
+  echo "Waiting up to ${wait_minutes} minutes for the approval."
   deadline=$((SECONDS + wait_minutes * 60))
-  next_reminder=$((SECONDS + 300))
+  next_reminder=$((SECONDS + 900))
   while [ "${SECONDS}" -lt "${deadline}" ]; do
     # A fresh token each time: GitHub's expire within minutes.
     reply="$(vault_call "${vault}/v1/release/sessions/${session_id}" \
@@ -78,7 +86,7 @@ open_session() {
       PENDING_APPROVAL)
         if [ "${SECONDS}" -ge "${next_reminder}" ]; then
           echo "Still waiting for approval of ${session_id} ($(((deadline - SECONDS) / 60)) minutes left)."
-          next_reminder=$((SECONDS + 300))
+          next_reminder=$((SECONDS + 900))
         fi
         sleep 5
         ;;

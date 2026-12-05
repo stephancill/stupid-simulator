@@ -20,8 +20,9 @@ with a keychain identity as before. `vault-codesign` signs the nested code itsel
 runtime and a secure timestamp: twelve signatures for the app (Sparkle's binaries are universal) and
 one for the DMG.
 
-The job waits up to 45 minutes for the approval (`VAULT_APPROVAL_WAIT_MINUTES`); the vault itself
-keeps a request open for hours. Ten minutes, the first wait, was too short in practice. The built
+The job waits for the approval until the vault's own deadline (6 hours), but at most 5 h 15 min
+(`VAULT_APPROVAL_WAIT_MINUTES`): GitHub stops a hosted job after 6 hours, and building before and
+signing and notarizing after need the rest. Ten minutes, the first wait, was too short in practice. The built
 `vault-codesign` is cached as soon as it is built, so a run that fails later does not rebuild it.
 
 ## New windows open at the middle of the right edge

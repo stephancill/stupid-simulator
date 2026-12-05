@@ -167,7 +167,8 @@ git tag -a v<version> -m "stupid simulator <version>" && git push origin v<versi
 - **version** reads `VERSION`, fails if the tag is not `v<version>` or `CHANGELOG.md` has no
   `## <version>` section.
 - **macos** (runner `xcode-27`) runs the unit tests, builds the app, then asks stupid vault for a
-  Developer ID release session (`scripts/vault-session.sh`) and waits up to 45 minutes for you to
+  Developer ID release session (`scripts/vault-session.sh`) and waits up to 5 hours 15 minutes
+  (as long as a GitHub-hosted job allows, the vault itself keeps a request for 6 hours) for you to
   approve it in the vault app. Once approved, `scripts/sign-and-notarize.sh` runs with
   `ODH_SIGNER=vault`: `vault-codesign` signs, notarizes and staples through the session, and
   `xcrun stapler validate` checks each ticket. The session is
