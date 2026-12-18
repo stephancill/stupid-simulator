@@ -1,0 +1,33 @@
+# launchd jobs a slimmed simulator does not start (sim_temp.py create, unless --no-slim).
+# One label per word, without the com.apple. prefix. Verified on iOS 27.0 (24A434), Xcode 27:
+# with these off, Settings, Safari, the share sheet, installing and launching apps, the keyboard,
+# location, privacy grants and the accessibility tree all worked.
+#
+# Keep out of this list (each broke something when disabled):
+#   nanoregistryd nanoregistrylaunchd   donotdisturbd waits on them forever, which hangs PosterBoard,
+#                                       icon drawing and then every app launch
+#   sharingd rapportd identityservicesd ids_simd   the share sheet comes up blank
+#   biomed spotlightknowledged          chronod and searchd retry their lookups in a loop
+#
+# Siri and on-device intelligence
+assistant_cdmd assistantd corespeechd siri.context.service siriactionsd siriinferenced siriknowledged sirittsd
+generativeexperiencesd intelligenceplatformd knowledgeconstructiond modelcatalogd textunderstandingd suggestd biomesyncd
+triald parsecd parsec-fbf proactiveeventtrackerd intelligencecontextd intelligenceflowd intelligencetasksd mlhostd modelmanagerd
+GenerativeFunctions.agentstored imageplaygroundd spotlightknowledged.updater hybridsearchd searchtoold callintelligenced
+# Health and fitness
+healthd healthrecordsd healthappd healthcontentd healtheventsd fitcore fitcore.session fitnesscoachingd fitnessintelligenced
+activityawardsd activitysharingd sensorkitd
+# Home, Watch and CarPlay
+homed homeeventsd nanoprefsyncd.2 nanobackupd nanotimekitcompaniond carkitd CarPlayApp companiond wcd announced
+# Stores, ads and Apple's own apps
+amsaccountsd amsengagementd amsondevicestoraged ap.adprivacyd ap.promotedcontentd appstored appstorecomponentsd itunescloudd itunesstored
+newsd tipsd weatherd gamed gamesaved financed finhealthd passd merchantd stickersd avatarsd shazamd shazameventsd bookdatastored videosubscriptionsd
+# Apple account, iCloud sync, mail and calls
+appleaccountd familycircled followupd cdpd EscrowSecurityAlert protectedcloudstorage.protectedcloudkeysyncing SafariBookmarksSyncAgent
+Safari.passwordbreachd cloudphotod icloudmailagent email.maild dataaccess.dataaccessd exchangesyncd imautomatichistorydeletionagent
+telephonyutilities.callservicesd findmy.findmylocated
+# Screen Time and device management
+ScreenTimeAgent ScreenTimeSettingsAgent UsageTrackingAgent ManagedSettingsAgent FamilyControlsAgent dmd managedassetsd remotemanagementd RemoteManagementAgent
+# Feedback, media analysis, indexing and the rest
+feedbackd diagnosticextensionsd photoanalysisd mediaanalysisd mediaanalysisd.service photosface fileindexerd peopled routined navd
+ClipServices.clipserviced purplebuddy.budd assetsubscriptiond sociallayerd

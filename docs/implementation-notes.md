@@ -1237,9 +1237,10 @@ Releases are cut locally; the full procedure is in [RELEASING.md](../RELEASING.m
 - The runtime is mounted from an lzfse-compressed UDIF image, so each evicted page of it is
   decompressed again by `diskimagesiod` when touched; it ran at about 100% CPU. Memory, not cores,
   is what limits how many simulators run well.
-- No guest daemon is worth disabling: 132 launchd jobs shared 1.1 GB, mostly 10 to 20 MB each.
-  `launchctl disable` inside a simulator survives its reboots but is not carried by `simctl clone`,
-  so a template cannot hold it.
+- No single guest daemon is worth disabling: 132 launchd jobs shared 1.1 GB, mostly 10 to 20 MB
+  each. Disabling about a hundred together is; see "Slimmed clones" below. `launchctl disable`
+  inside a simulator survives its reboots but is not carried by `simctl clone`, so a template cannot
+  hold it.
 - PosterBoard starts every wallpaper extension (about 15, 280 MB) in the minute or two after boot,
   on fresh clones too. Sending them SIGTERM, PosterBoard started only the one shown again
   (MercuryPosterExtension) and the home screen still drew its wallpaper; 249 to 258 MB came back.
@@ -1256,6 +1257,62 @@ Releases are cut locally; the full procedure is in [RELEASING.md](../RELEASING.m
   that has already exited while its agent still drives the simulator, so a booted simulator is left
   alone while any host process other than the guest names its UDID (stupidsim, simctl, an agent's
   shell) or for `--min-age` (`IOS_SIM_REAP_MIN_AGE`, 30 min) after `SIMULATOR_BOOT_TIME`.
+
+### Slimmed clones, one boot at a time, and freezing
+
+Measured on the same M1 Pro with 16 GB, Xcode 27 (CoreSimulator 1171.7), iOS 27.0 (24A434), iPhone
+17 Pro clones of the template, footprint from top's memory column.
+
+- **Where launchd_sim keeps disabled jobs.** `launchctl disable system/<label>` in a guest writes
+  `/private/var/tmp/com.apple.CoreSimulator.SimDevice.<UDID>/disabled.plist` (label to true), next
+  to the device's `launchd.log` and syslog socket and outside the device directory, which is why a
+  clone does not carry it. Writing that file for a shut-down clone before its first boot works:
+  `launchctl print-disabled system` listed all 115 and none of them started.
+- **`sim_temp.py create` slims each clone** with the labels in `scripts/sim_slim_denylist.txt`
+  (Siri and on-device intelligence, Health and fitness, Home, Watch and CarPlay, the stores and
+  Apple's own apps, Apple account and iCloud sync, Screen Time and device management, media
+  analysis and indexing). `--no-slim` keeps them, for apps that use those frameworks. Only iOS 27
+  runtimes are slimmed; on any other it says the list has not been checked there and leaves the
+  clone whole.
+- **Measured.** Settled, with the wallpaper trim on both: 154 processes and 1.4 GB slimmed (the same
+  at 8 and at 16 minutes) against 364 processes and 3.3 GB whole at 20 minutes (a whole clone grew
+  from 1.5 GB at boot). The first 90 s after `simctl boot`: about 232 CPU seconds, 139 processes and
+  1.3 GB slimmed against about 365 CPU seconds, 272 processes and 2.5 GB whole. A clone still boots
+  in 5 s.
+- **Checked on a slimmed simulator:** Settings navigation, a page in Safari, Safari's share sheet,
+  installing and launching two test apps, typing capitals and symbols into a text field, location,
+  privacy grants, appearance, the status bar override, the pasteboard, `ui-tree` and
+  `tap --verify`. Not checked: push to an app that has notification permission.
+- **Jobs that must stay on.** A disabled job's lookups fail at once and most clients carry on, but
+  not all:
+  - `nanoregistryd` (and `nanoregistrylaunchd`): `donotdisturbd` waits on NanoRegistry
+    synchronously with no timeout, PosterBoard waits on it, `iconservicesagent` on PosterBoard and
+    SpringBoard on that, so icons stay blank and the first app launch hangs SpringBoard.
+  - `sharingd`, `rapportd`, `identityservicesd`, `ids_simd`: with all four off the share sheet came
+    up blank. They were put back together; which of them it needs was not narrowed down.
+  - `biomed`, `spotlightknowledged`: `chronod` and `searchd` retried their lookups in a loop.
+  - launchd_sim logs every refused lookup ("failed lookup: name = ..., requestor = ..."), and
+    `sample` on the waiting process names the service at the bottom of its stack; that is how these
+    were found.
+- **One accessibility failure.** On one of six slimmed boots `ui-tree` answered "no app answered"
+  for the whole boot while the screen drew normally; the next boot was fine. Not explained.
+- **Not tried:** disabling `chronod`. About twenty widget extensions (7 to 10 MB each) are what is
+  left to take, at the cost of widgets.
+- **One boot at a time.** `create` and a template's first boot take `boot.lock` around `simctl
+  boot` and `bootstatus`, and say so when they wait. A whole boot ran four cores flat out for its
+  first 90 s; with five simulators and a build overlapping, the load average passed 900 with 457
+  runnable processes.
+- **Freezing.** `freeze` sends SIGSTOP to every child of the device's `launchd_sim` and then to it;
+  `thaw` sends SIGCONT in the other order. Frozen, 364 processes used 0.0% CPU. After 10 minutes
+  frozen the tree read 0.6 s after `thaw`, a tap verified, Settings opened in 7.7 s, Safari loaded a
+  page and SpringBoard kept its pid, with no crash reports. Freezing frees no memory by itself, and
+  a settled simulator nobody drives used only about 1.5% of a core, so it is a command, not
+  something `create` does. `status` marks a frozen simulator, and `shutdown` thaws first, since a
+  stopped process cannot act on SIGTERM. Longer than 10 minutes was not tried.
+- **What launchd leaves behind.** CoreSimulator does not remove a device's directory in
+  `/private/var/tmp` when the device is deleted; 226 had built up (the logs are a few MB each).
+  `release` and `reap` now remove a deleted simulator's, and `reap` also removes those of
+  simulators deleted earlier: ones not in `simctl list`, a day old, that no process names.
 
 ## Agent oriented CLI
 
