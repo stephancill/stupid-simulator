@@ -3,6 +3,19 @@
 The appcast generator reads this file. Each release is a `## <version>` heading, and everything
 under it until the next heading becomes that version's release notes in the update feed.
 
+## 0.8.12
+
+- Agent skill: temporary simulators made with `sim_temp.py create` use about half the memory and
+  processes. Each new iOS 27 clone starts with 115 background jobs an app under test does not need
+  switched off (Siri, Health, Home, Watch, the stores, Screen Time). Pass `--no-slim` for an app
+  that uses HealthKit, HomeKit, Siri, Screen Time, Wallet, WatchConnectivity or CallKit.
+- Agent skill: simulators boot one at a time across agents, so several agents starting at once no
+  longer stall the Mac.
+- Agent skill: `sim_temp.py freeze <udid>` stops a simulator you are not using so it takes no CPU,
+  and `thaw <udid>` brings it back in under a second.
+- Agent skill: `release` and `reap` remove the logs macOS leaves in `/private/var/tmp` for each
+  deleted simulator.
+
 ## 0.8.11
 
 - On Linux, stupidsim now uses x86Sim 0.7.4. In Claude Code cloud sessions and other Firecracker
