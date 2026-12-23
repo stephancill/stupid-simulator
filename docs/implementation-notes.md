@@ -44,13 +44,13 @@ Verified on 23 Dec 2026 in a Claude Code cloud session (Firecracker, kernel 6.18
 Ubuntu 24.04), iOS 27.2 (24B8117):
 
 - `cloud-setup.sh` on a machine wiped of everything, the new files served locally and every other key
-  passed on to the store: 89 s, then a first boot of 46 s (0.7.4 the same day: 95 s and 60 s).
+  passed on to the store: 89 s, then a first boot of 46 s (0.7.4 the same day: 95 and 97 s, then 60 and 72 s).
   Later boots took 28 s. That first boot fetched 15 units on first use; the base pack was not
   rebuilt for them.
 - `ui-tree` 0.65 s the first time, then 0.26 s. `tap`, `rotate`, `button home`, `type --verify`,
   `paste` and `copy`, `screenshot`. The first opening of Settings > General took longer than the 3 s
   `--verify` waits, so that tap was reported as unchanged though it worked.
-- A page in Safari that starts a web worker answered 2 s after `openurl` (20 s on 0.7.4). The drawn page
+- A page in Safari that starts a web worker answered 2 s after `openurl` (0.7.4 took 3 s the same day). The drawn page
   followed its accessibility tree by up to 2 s.
 - `x86sim saved save` 0.8 s, `saved restore` to a new device 0.7 s, which then booted in 28 s.
 - `x86sim pool up 1 --from <saved>`: the device cloned in 0.7 s and was at its home screen 30 s after
