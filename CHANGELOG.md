@@ -3,6 +3,12 @@
 The appcast generator reads this file. Each release is a `## <version>` heading, and everything
 under it until the next heading becomes that version's release notes in the update feed.
 
+## 0.8.14
+
+- On Linux kernels before 6.11, a simulator left idle no longer stops answering for seconds at a
+  time. Reading the screen took up to 12 seconds there and taps could be lost; it now takes about a
+  third of a second. Restart a booted device (`stupidsim-linux shutdown`, then `boot`) to get this.
+
 ## 0.8.13
 
 - On Linux, stupidsim now uses x86Sim 0.19.1 (was 0.7.4), with everything in its releases since:
