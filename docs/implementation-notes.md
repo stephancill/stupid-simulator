@@ -63,7 +63,9 @@ Ubuntu 24.04), iOS 27.2 (24B8117):
 
 The store had also been left behind: `packages/stupidsim-linux-x86_64.tar.gz`, which `cloud-setup.sh`
 installs, was still 0.8.9 (x86Sim 0.5.0) a month after 0.8.10, because nothing in the release steps
-uploaded it. It was replaced by 0.8.12 on 23 Dec 2026. `scripts/check-store.sh` compares the store with
+uploaded it. It was replaced by 0.8.12 on 23 Dec 2026. Cloudflare's cache went on serving 0.8.9 after
+that (`max-age=14400`, `cf-cache-status: HIT`) until the address was purged; `cloud-setup.sh` now asks
+with a query string, which gets past the cache. `scripts/check-store.sh` compares the store with
 a release's package, RELEASING.md has the upload as a step, and the release workflow warns.
 
 ## Release workflow on a tag push, signed through stupid vault

@@ -106,7 +106,8 @@ Sparkle key pair, a feed repository served over HTTPS, and the Sparkle steps bel
 
 8. **Upload the Linux package to the runtime store**, as `packages/stupidsim-linux-x86_64.tar.gz`, and
    `linux/cloud-setup.sh` as `cloud-setup.sh` if it changed. This is what cloud setups install, not
-   the GitHub release. If the release pins a new x86Sim, its warm parts must be in the store first
+   the GitHub release. Purge both addresses from Cloudflare's cache afterwards (zone `stupidtech.net`,
+   Purge by URL): it serves a replaced file for up to 4 hours. If the release pins a new x86Sim, its warm parts must be in the store first
    (docs/runbooks/new-ios-version.md, step 1). Then check it:
 
    ```sh

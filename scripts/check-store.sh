@@ -13,13 +13,24 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 status=0
 
 sum() { sha256sum | cut -d' ' -f1; }
-served() { curl -fsSL --retry 3 "${store}/$1?check=$$" | sum; }
+# Asked for twice: with a query string, which gets past Cloudflare's cache to the bucket, and without, as
+# cloud-setup.sh up to 0.8.12 asks. The cache keeps serving a replaced file for up to 4 hours.
 same() {
-  if [ "$2" = "$3" ]; then echo "ok       $1"; else echo "outdated $1: the store has $3, expected $2"; status=1; fi
+  local expected bucket cached
+  expected="$(sum < "$2")"
+  bucket="$(curl -fsSL --retry 3 "${store}/$1?check=$$" | sum)"
+  cached="$(curl -fsSL --retry 3 "${store}/$1" | sum)"
+  if [ "${bucket}" != "${expected}" ]; then
+    echo "outdated $1: the store has ${bucket}, expected ${expected}"; status=1
+  elif [ "${cached}" != "${expected}" ]; then
+    echo "cached   $1: the store has the new file, but Cloudflare still serves ${cached}; purge ${store}/$1"; status=1
+  else
+    echo "ok       $1"
+  fi
 }
 
-same packages/stupidsim-linux-x86_64.tar.gz "$(sum < "${package}")" "$(served packages/stupidsim-linux-x86_64.tar.gz)"
-same cloud-setup.sh "$(sum < "${root}/linux/cloud-setup.sh")" "$(served cloud-setup.sh)"
+same packages/stupidsim-linux-x86_64.tar.gz "${package}"
+same cloud-setup.sh "${root}/linux/cloud-setup.sh"
 
 x86sim="$(tar xzOf "${package}" --wildcards '*/install.sh' | sed -n 's/^X86SIM_VERSION=//p')"
 runtime="$(curl -fsSL --retry 3 "${store}/current.json" | python3 -c 'import json, sys; print(json.load(sys.stdin)["runtime"])')"

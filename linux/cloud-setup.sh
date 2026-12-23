@@ -38,7 +38,8 @@ get() {
       --user "${STUPIDSIM_STORE_KEY_ID}:${STUPIDSIM_STORE_SECRET:?the secret of STUPIDSIM_STORE_KEY_ID}" \
       "${STUPIDSIM_STORE_URL:?the S3 endpoint of the store bucket}/$1"
   elif [ "${reach}" = public ]; then
-    curl -fsS --retry 3 --retry-all-errors "${public}/$1"
+    # The query string gets past Cloudflare's cache, which serves a replaced package for up to 4 hours.
+    curl -fsS --retry 3 --retry-all-errors "${public}/$1?t=${started}"
   else
     curl -fsS --retry 3 --retry-all-errors --aws-sigv4 "aws:amz:auto:s3" --user "${read_key}" "${read_endpoint}/$1"
   fi
