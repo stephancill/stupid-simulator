@@ -1,5 +1,7 @@
 name: Release
 
+# The Mac app. The Linux command line is released on its own, by release-linux.yml.
+#
 # Pushing a v<version> tag builds and publishes that version. A manual run builds without
 # publishing unless asked, as a dry run of the whole pipeline.
 on:
@@ -161,50 +163,8 @@ jobs:
             build/SHA256SUMS
           if-no-files-found: error
 
-  linux:
-    needs: version
-    runs-on: ubuntu-24.04
-    container: swift:6.2-noble
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    env:
-      VERSION: ${{ needs.version.outputs.version }}
-    steps:
-      - name: Build prerequisites
-        run: |
-          apt-get update -qq
-          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq \
-            git curl zlib1g-dev
-      - uses: actions/checkout@v4
-      - name: Build and package stupidsim for Linux
-        run: |
-          set -euo pipefail
-          git config --global --add safe.directory "${GITHUB_WORKSPACE}"
-          swift --version
-          scripts/build-linux.sh
-      - name: Check the package reports the version
-        run: |
-          set -euo pipefail
-          name="stupidsim-${VERSION}-linux-x86_64"
-          reported="$("dist/${name}/bin/stupidsim" --version | head -1)"
-          if [ "${reported}" != "${VERSION}" ]; then
-            echo "::error::The Linux stupidsim reports '${reported}', expected ${VERSION}"
-            exit 1
-          fi
-          tar -tzf "dist/${name}.tar.gz"
-          cat "dist/${name}.tar.gz.sha256"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux-x86_64
-          path: |
-            dist/stupidsim-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz
-            dist/stupidsim-${{ needs.version.outputs.version }}-linux-x86_64.tar.gz.sha256
-          if-no-files-found: error
-
   publish:
-    needs: [version, macos, linux]
+    needs: [version, macos]
     if: github.event_name == 'push' || inputs.publish
     runs-on: ubuntu-24.04
     permissions:
@@ -222,11 +182,10 @@ jobs:
       - name: Check the assets
         run: |
           set -euo pipefail
-          for asset in "StupidSimulator-${VERSION}.dmg" StupidSimulator.dmg SHA256SUMS \
-                       "stupidsim-${VERSION}-linux-x86_64.tar.gz" "stupidsim-${VERSION}-linux-x86_64.tar.gz.sha256"; do
+          for asset in "StupidSimulator-${VERSION}.dmg" StupidSimulator.dmg SHA256SUMS; do
             test -f "dist/${asset}" || { echo "::error::Missing asset ${asset}"; exit 1; }
           done
-          (cd dist && sha256sum -c SHA256SUMS && sha256sum -c "stupidsim-${VERSION}-linux-x86_64.tar.gz.sha256")
+          (cd dist && sha256sum -c SHA256SUMS)
       - name: Create the GitHub release
         run: |
           set -euo pipefail
@@ -238,8 +197,7 @@ jobs:
           # A tag push already has its tag; a manual publish tags the commit it built.
           gh release create "${TAG}" --target "${GITHUB_SHA}" --latest \
             --title "stupid simulator ${VERSION}" --notes-file notes.md \
-            "dist/StupidSimulator-${VERSION}.dmg" dist/StupidSimulator.dmg dist/SHA256SUMS \
-            "dist/stupidsim-${VERSION}-linux-x86_64.tar.gz" "dist/stupidsim-${VERSION}-linux-x86_64.tar.gz.sha256"
+            "dist/StupidSimulator-${VERSION}.dmg" dist/StupidSimulator.dmg dist/SHA256SUMS
       - name: Verify the public download
         run: |
           set -euo pipefail
@@ -247,9 +205,3 @@ jobs:
           actual="$(curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/StupidSimulator.dmg" | sha256sum | cut -d' ' -f1)"
           [ "${actual}" = "${expected}" ] || { echo "::error::latest StupidSimulator.dmg is ${actual}, expected ${expected}"; exit 1; }
           echo "latest StupidSimulator.dmg matches ${expected}"
-      - name: Check what cloud setups get
-        # The runtime store is uploaded by hand after a release (RELEASING.md), so this warns rather than fails.
-        run: |
-          set -euo pipefail
-          scripts/check-store.sh "dist/stupidsim-${VERSION}-linux-x86_64.tar.gz" ||
-            echo "::warning::The runtime store does not serve ${VERSION} yet: upload the Linux package to it (RELEASING.md, step 8), or cloud setups keep installing the old one."

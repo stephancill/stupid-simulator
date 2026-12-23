@@ -57,14 +57,6 @@ Sparkle key pair, a feed repository served over HTTPS, and the Sparkle steps bel
    printing what Gatekeeper and `stapler validate` make of both. Both notarizations must say
    `status: Accepted`; it takes a few minutes. Logs are saved under `build/notarization/`.
 
-   Then build the Linux command line on an x86-64 Linux machine (Swift 6.2+ and `zlib1g-dev`) from
-   the same commit, and copy `dist/stupidsim-<version>-linux-x86_64.tar.gz` and its `.sha256` into
-   `build/`:
-
-   ```sh
-   scripts/build-linux.sh
-   ```
-
    If `guest/stupidsim-guest.m` changed since `guest/bin/stupidsim-guest` was last built, rebuild it
    on the Mac with `scripts/build-guest.sh` and commit it first.
 
@@ -85,8 +77,7 @@ Sparkle key pair, a feed repository served over HTTPS, and the Sparkle steps bel
    git tag -a v<version> -m "stupid simulator <version>" && git push origin v<version>
    gh release create v<version> --repo stephancill/stupid-simulator \
      --title "stupid simulator <version>" --notes-file build/release-notes.md \
-     build/StupidSimulator-<version>.dmg build/StupidSimulator.dmg build/SHA256SUMS \
-     build/stupidsim-<version>-linux-x86_64.tar.gz build/stupidsim-<version>-linux-x86_64.tar.gz.sha256
+     build/StupidSimulator-<version>.dmg build/StupidSimulator.dmg build/SHA256SUMS
    ```
 
    The README's download button fetches `StupidSimulator.dmg` from the latest release, so it needs
@@ -104,14 +95,26 @@ Sparkle key pair, a feed repository served over HTTPS, and the Sparkle steps bel
    running copy first. The CLI link that **Install Command Line Tool** made keeps pointing at the new
    bundle.
 
-8. **Upload the Linux package to the runtime store**, as `packages/stupidsim-linux-x86_64.tar.gz`, and
+## Releasing for Linux
+
+The Linux command line has its own tag (`linux-v<version>`) and GitHub release, so neither platform
+waits for the other. Both read the same `VERSION` and `CHANGELOG.md`; a version may come out for only
+one of them. A Linux release is never marked latest, because the README's download button fetches the
+Mac app from the latest release. Up to 0.8.12, the Linux package was attached to the Mac release.
+
+1. Put the version and its changelog section on `main` (steps 1 and 2 above).
+2. Run **Actions → Tag release** with platform `linux`, or push the tag `linux-v<version>`.
+   `.github/workflows/release-linux.yml` builds the package (`scripts/build-linux.sh`, in
+   `swift:6.2-noble`), checks its version and publishes it with its `.sha256`. It signs nothing, so
+   there is nothing to approve.
+3. **Upload the package to the runtime store**, as `packages/stupidsim-linux-x86_64.tar.gz`, and
    `linux/cloud-setup.sh` as `cloud-setup.sh` if it changed. This is what cloud setups install, not
    the GitHub release. Purge both addresses from Cloudflare's cache afterwards (zone `stupidtech.net`,
-   Purge by URL): it serves a replaced file for up to 4 hours. If the release pins a new x86Sim, its warm parts must be in the store first
-   (docs/runbooks/new-ios-version.md, step 1). Then check it:
+   Purge by URL): it serves a replaced file for up to 4 hours. If the release pins a new x86Sim, its
+   warm parts must be in the store first (docs/runbooks/new-ios-version.md, step 1). Then check it:
 
    ```sh
-   scripts/check-store.sh build/stupidsim-<version>-linux-x86_64.tar.gz
+   scripts/check-store.sh stupidsim-<version>-linux-x86_64.tar.gz
    ```
 
 ## The order that matters
@@ -165,7 +168,7 @@ failures in a later macOS.
 - **A published version is broken.** Release a fixed version instead of reusing the number. Mark the
   bad one as a pre-release, or delete it, so nobody new downloads it.
 
-## Releasing from GitHub Actions
+## Releasing the Mac app from GitHub Actions
 
 `.github/workflows/release.yml` does steps 3 to 6 on GitHub, modelled on stupid-ios-dev's release
 workflow. After step 2, push the tag and it runs:
@@ -183,15 +186,13 @@ git tag -a v<version> -m "stupid simulator <version>" && git push origin v<versi
   `ODH_SIGNER=vault`: `vault-codesign` signs, notarizes and staples through the session, and
   `xcrun stapler validate` checks each ticket. The session is
   closed at the end of the job whatever happened.
-- **linux** (container `swift:6.2-noble`) runs `scripts/build-linux.sh` and
-  checks the packaged `stupidsim --version`.
-- **publish** checks every checksum, creates the release with the same five assets as a local
+- **publish** checks every checksum, creates the release with the same three assets as a local
   release, and checks that the latest `StupidSimulator.dmg` download matches `SHA256SUMS`.
 
 **To release without pushing a tag yourself**, run **Actions → Tag release → Run workflow**, or
-`gh workflow run tag-release.yml`, once `VERSION` and the changelog section are on `main`. It tags the
-head of `main` (or the commit given) with `v` and the version in `VERSION`, and starts Release on that
-tag with `publish` ticked. If starting it fails after the tag is pushed, run
+`gh workflow run tag-release.yml -f platform=mac` (`linux`, or `both`), once `VERSION` and the changelog
+section are on `main`. It tags the head of `main` (or the commit given) for the platform, and starts
+its release on that tag with `publish` ticked. If starting it fails after the tag is pushed, run
 `gh workflow run release.yml --ref v<version> -f publish=true`.
 
 Run Release by hand (**Actions → Release → Run workflow**) for a dry run that builds everything and

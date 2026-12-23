@@ -65,7 +65,7 @@ simulators.
 `stupidsim` also runs on x86-64 Linux, where it drives the iOS simulators of
 [x86Sim](https://github.com/x86sim/x86sim), which runs Apple's own simulator runtimes on Linux. The
 commands, arguments and output are the same as on a Mac; the window is x86Sim's. Unpack
-`stupidsim-<version>-linux-x86_64.tar.gz` from [Releases](https://github.com/stephancill/stupid-simulator/releases)
+`stupidsim-<version>-linux-x86_64.tar.gz` from the newest `stupidsim for Linux` [release](https://github.com/stephancill/stupid-simulator/releases)
 and run its installer:
 
 ```sh

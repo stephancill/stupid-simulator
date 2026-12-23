@@ -8,7 +8,10 @@ written down, how to check the download, who to credit and where to say somethin
 The limitations come from the README rather than being repeated here, so a gap that gets fixed
 disappears from both at once.
 
-Usage: scripts/release-notes.py <version>
+Usage: scripts/release-notes.py [--linux] <version>
+
+--linux prints the notes of a Linux release, which has the package's install steps instead of the
+app's requirements and gaps.
 """
 import pathlib
 import sys
@@ -43,15 +46,36 @@ def readme_section(heading: str) -> str:
 
 
 def main() -> int:
-    if len(sys.argv) != 2:
+    arguments = sys.argv[1:]
+    linux = "--linux" in arguments
+    if linux:
+        arguments.remove("--linux")
+    if len(arguments) != 1:
         print(__doc__, file=sys.stderr)
         return 2
-    version = sys.argv[1]
+    version = arguments[0]
 
     changes = changelog_section(version)
     if not changes:
         print(f"No '## {version}' section in CHANGELOG.md", file=sys.stderr)
         return 1
+
+    if linux:
+        name = f"stupidsim-{version}-linux-x86_64.tar.gz"
+        print(f"""The `stupidsim` command line for x86-64 Linux. The Mac app is released separately.
+
+{changes}
+
+## Installing
+
+```sh
+sha256sum -c {name}.sha256
+tar xzf {name} && ./{name.removesuffix(".tar.gz")}/install.sh
+```
+
+[On Linux]({REPOSITORY}#on-linux) in the README has the rest. If something does not work, please
+[open an issue]({REPOSITORY}/issues/new/choose) with what `stupidsim doctor` prints.""")
+        return 0
 
     requirements = readme_section("Requirements")
     limitations = readme_section("Current limitations")

@@ -1,11 +1,16 @@
-# Tags main (or the commit given) with the version in VERSION and starts the Release workflow on that
-# tag, for releasing without pushing a tag by hand: Actions → Tag release → Run workflow, or
-# `gh workflow run tag-release.yml`. The notes come from CHANGELOG.md.
+# Tags main (or the commit given) with the version in VERSION and starts the release on that tag: Release
+# on v<version> for the Mac app, Release Linux on linux-v<version> for the Linux command line. For releasing without pushing a tag by hand: Actions → Tag release → Run workflow, or
+# `gh workflow run tag-release.yml -f platform=linux`. The notes come from CHANGELOG.md.
 name: Tag release
 
 on:
   workflow_dispatch:
     inputs:
+      platform:
+        description: "What to release. Each has its own tag and release."
+        type: choice
+        options: [both, linux, mac]
+        default: both
       commit:
         description: "Commit to tag (default: the head of main)"
         required: false
@@ -17,7 +22,7 @@ on:
 
 permissions:
   contents: write # the tag
-  actions: write # starting release.yml
+  actions: write # starting the release workflows
 
 concurrency:
   group: tag-release
@@ -35,37 +40,57 @@ jobs:
       - name: Check the version and commit
         env:
           COMMIT: ${{ inputs.commit }}
+          PLATFORM: ${{ inputs.platform }}
         run: |
           set -euo pipefail
           target="$(git rev-parse --verify --end-of-options "${COMMIT:-HEAD}^{commit}")"
           git merge-base --is-ancestor "${target}" HEAD || { echo "::error::${target} is not on main"; exit 1; }
           version="$(git show "${target}:VERSION" | tr -d '[:space:]')"
           [[ "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION must be X.Y.Z, got '${version}'"; exit 1; }
-          if git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
-            echo "::error::v${version} is already tagged; raise VERSION"
-            exit 1
-          fi
-          # Checked here as well as in release.yml, before there is a tag to take back.
+          case "${PLATFORM}" in
+            mac) tags="v${version}" ;;
+            linux) tags="linux-v${version}" ;;
+            *) tags="v${version} linux-v${version}" ;;
+          esac
+          for tag in ${tags}; do
+            if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+              echo "::error::${tag} is already tagged; raise VERSION, or release only the other platform"
+              exit 1
+            fi
+          done
+          # Checked here as well as in the release workflows, before there is a tag to take back.
           git show "${target}:CHANGELOG.md" | grep -x "## ${version}" >/dev/null ||
             { echo "::error::CHANGELOG.md has no '## ${version}' section"; exit 1; }
-          { echo "TARGET=${target}"; echo "VERSION=${version}"; } >> "${GITHUB_ENV}"
+          { echo "TARGET=${target}"; echo "VERSION=${version}"; echo "TAGS=${tags}"; } >> "${GITHUB_ENV}"
 
       - name: Tag
         run: |
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "v${VERSION}" -m "stupid simulator ${VERSION}" "${TARGET}"
-          git push origin "refs/tags/v${VERSION}"
+          refs=()
+          for tag in ${TAGS}; do
+            git tag -a "${tag}" -m "stupid simulator ${VERSION}" "${TARGET}"
+            refs+=("refs/tags/${tag}")
+          done
+          git push --atomic origin "${refs[@]}"
 
-      # A tag pushed with the workflow's own token starts no other workflow, so Release is started
-      # here. It runs on the tag, not on main: stupid vault signs only for refs/tags/v*.
+      # A tag pushed with the workflow's own token starts no other workflow, so the release is
+      # started here. It runs on the tag, not on main: stupid vault signs only for refs/tags/v*.
       - name: Start the release
         env:
           GH_TOKEN: ${{ github.token }}
           RUNNER_IMAGE: ${{ inputs.runner }}
         run: |
           set -euo pipefail
-          gh workflow run release.yml --repo "${GITHUB_REPOSITORY}" --ref "v${VERSION}" \
-            -f publish=true -f runner="${RUNNER_IMAGE}"
-          echo "Started Release on v${VERSION}; approve the signing request in the vault app." | tee -a "${GITHUB_STEP_SUMMARY}"
+          for tag in ${TAGS}; do
+            case "${tag}" in
+              linux-*)
+                gh workflow run release-linux.yml --repo "${GITHUB_REPOSITORY}" --ref "${tag}" -f publish=true
+                echo "Started Release Linux on ${tag}." ;;
+              *)
+                gh workflow run release.yml --repo "${GITHUB_REPOSITORY}" --ref "${tag}" \
+                  -f publish=true -f runner="${RUNNER_IMAGE}"
+                echo "Started Release on ${tag}; approve the signing request in the vault app." ;;
+            esac
+          done | tee -a "${GITHUB_STEP_SUMMARY}"

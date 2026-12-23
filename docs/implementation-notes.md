@@ -11,6 +11,11 @@ with a workflow's `GITHUB_TOKEN` starts no other workflow. It has to run on the 
 `release.yml` on `main` built and tested the app, then stupid vault refused it (`no_release_policy`),
 since its policy covers `refs/tags/v*`.
 
+The Linux command line is released apart from the Mac app, by `release-linux.yml` on `linux-v<version>`
+tags. One workflow used to publish both, so when GitHub had no Mac runner for 0.8.13 the finished Linux
+package waited for it. Those tags don't match the vault's `refs/tags/v*`, and a Linux release is
+created with `--latest=false`, since `releases/latest/download/StupidSimulator.dmg` has to stay the app.
+
 ## x86Sim 0.19.1
 
 `stupidsim-linux` and `packaging/linux/install.sh` pin x86Sim 0.19.1 (was 0.7.4), for its pools of

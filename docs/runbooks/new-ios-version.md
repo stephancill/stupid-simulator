@@ -206,7 +206,7 @@ Two more objects live at the store's root, outside `store build`, and are upload
 (`--aws-sigv4 "aws:amz:auto:s3"` and the writer credentials) whenever they change:
 `cloud-setup.sh` (from `linux/`) and `packages/stupidsim-linux-x86_64.tar.gz` (the release's Linux
 tarball from `scripts/build-linux.sh`, which is what `cloud-setup.sh` installs). Check them with
-`scripts/check-store.sh <tarball>`; the release workflow warns when they are out of date.
+`scripts/check-store.sh <tarball>`; the Linux release workflow warns when they are out of date.
 
 ## 7. Check setup from nothing
 

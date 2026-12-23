@@ -26,7 +26,7 @@ Scripts find it through `$STUPIDSIM`, then `PATH`, then that path.
 ### On Linux (x86Sim)
 
 `stupidsim` also runs on x86-64 Linux against [x86Sim](https://github.com/x86sim/x86sim)'s iOS
-simulators, with the same commands and output; install it from the release's
+simulators, with the same commands and output; install it from the newest Linux release's
 `stupidsim-<version>-linux-x86_64.tar.gz` (`install.sh` also fetches x86Sim). `stupidsim doctor`
 there reports x86Sim, the in-device helper and each device's frames. Differences that matter:
 
