@@ -188,9 +188,15 @@ git tag -a v<version> -m "stupid simulator <version>" && git push origin v<versi
 - **publish** checks every checksum, creates the release with the same five assets as a local
   release, and checks that the latest `StupidSimulator.dmg` download matches `SHA256SUMS`.
 
-Run it by hand (**Actions → Release → Run workflow**) for a dry run that builds everything and keeps
-the artifacts without publishing; tick `publish` to create the release and its tag from the commit
-it built.
+**To release without pushing a tag yourself**, run **Actions → Tag release → Run workflow**, or
+`gh workflow run tag-release.yml`, once `VERSION` and the changelog section are on `main`. It tags the
+head of `main` (or the commit given) with `v` and the version in `VERSION`, and starts Release on that
+tag with `publish` ticked. If starting it fails after the tag is pushed, run
+`gh workflow run release.yml --ref v<version> -f publish=true`.
+
+Run Release by hand (**Actions → Release → Run workflow**) for a dry run that builds everything and
+keeps the artifacts without publishing. Pick a `v*` tag, not `main`: the vault refuses to sign for
+`main` without a policy for it (below).
 
 The build number is `git rev-list --count HEAD`. Use the same for a local release, so the two never
 go backwards against each other.

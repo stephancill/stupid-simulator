@@ -3,6 +3,14 @@
 What stupid simulator changes relative to upstream [OpenDeviceHub](https://github.com/Mastersam07/OpenDeviceHub) (forked from `dev` at `e50f07f`,
 v0.2.0), and what has been verified where. Newest first.
 
+## Tagging from GitHub Actions
+
+`.github/workflows/tag-release.yml` tags `main` with the version in `VERSION` and starts `release.yml` on
+that tag, after stupid-chatkit's release workflow. Starting it is a step of its own because a tag pushed
+with a workflow's `GITHUB_TOKEN` starts no other workflow. It has to run on the tag: a manual run of
+`release.yml` on `main` built and tested the app, then stupid vault refused it (`no_release_policy`),
+since its policy covers `refs/tags/v*`.
+
 ## x86Sim 0.19.1
 
 `stupidsim-linux` and `packaging/linux/install.sh` pin x86Sim 0.19.1 (was 0.7.4), for its pools of
