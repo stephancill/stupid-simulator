@@ -3,6 +3,22 @@
 What stupid simulator changes relative to upstream [OpenDeviceHub](https://github.com/Mastersam07/OpenDeviceHub) (forked from `dev` at `e50f07f`,
 v0.2.0), and what has been verified where. Newest first.
 
+## Linux before 6.11: the idle device stalled
+
+`stupidsim-linux boot` sets `DSERVER_INLINE=0` for x86Sim when the kernel lacks the `PROCMAP_QUERY` ioctl (added in
+Linux 6.11), unless the variable is already set. `kernel_lacks_procmap_query()` asks for the ioctl itself.
+
+- **What happened.** On a Freestyle VM (Linux 6.1.102, 4 vCPU, 8 GB, AMD EPYC 7003), a device that had gone idle took
+  seconds to answer `ui-tree` or timed out, and taps did nothing. Screenshots still worked.
+- **Why.** Without `PROCMAP_QUERY`, x86Sim 0.19.1's darlingserver (912ac86) reads `/proc/<pid>/maps` on a helper thread
+  for each memory lookup, then queues the waiting call for its main loop. In inline mode (its default), nothing wakes that
+  loop when another thread queues, so the call waits for the next unrelated message. Stacks taken during a stall:
+  `backboardd` in `mach_make_memory_entry_64`, SpringBoard's main thread waiting for `backboardd`.
+- **Verified** with 8 `ui-tree` reads after the device had been idle, same VM: unpatched 0.3 to 12.4 s (6 reads
+  recorded), with `DSERVER_INLINE=0` 0.30 to 0.79 s, with darlingserver patched to wake its loop 0.29 to 0.34 s. A tap
+  opened Settings with the variable set.
+- The fix belongs in darlingserver (`WorkQueue::push()` in inline mode); once the pinned x86Sim has it, drop this.
+
 ## Tagging from GitHub Actions
 
 `.github/workflows/tag-release.yml` tags `main` with the version in `VERSION` and starts `release.yml` on

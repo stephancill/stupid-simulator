@@ -76,6 +76,7 @@ import os
 import re
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -348,11 +349,27 @@ def boot_log(device):
     return device + ".boot.log"
 
 
+def kernel_lacks_procmap_query():
+    """Whether this kernel predates the PROCMAP_QUERY ioctl (Linux 6.11). struct procmap_query is 104 bytes: its size,
+    flags and address, then what the kernel fills in."""
+    query = bytearray(struct.pack("=QQQ", 104, 0x10, 0) + bytes(80))  # 0x10: the mapping at the address or the next one
+    with open("/proc/self/maps", "rb") as maps:
+        try:
+            fcntl.ioctl(maps, 0xC0686611, query)
+        except OSError as error:
+            return error.errno == errno.ENOTTY
+    return False
+
+
 def start_boot(device, env):
     """Starts `x86sim ctl boot` detached. Without DISPLAY: the screen comes from simfb, not X, and Darling's iokitd
     stalled boots on a DISPLAY whose server did not answer (docs/implementation-notes.md)."""
     environment = dict(os.environ, SHELL="/bin/bash", X86SIM_DEVICE=device, A64_DEVICE=device, **env)
     environment.pop("DISPLAY", None)
+    # x86Sim 0.19.1's darlingserver finishes a memory lookup on another thread on these kernels and does not wake its
+    # main loop, so an idle screen stalls for seconds. With a worker thread it does (docs/implementation-notes.md).
+    if kernel_lacks_procmap_query():
+        environment.setdefault("DSERVER_INLINE", "0")
     with open(boot_log(device), "w") as out:
         return subprocess.Popen([launcher(), "x86sim", "ctl", "boot"], env=environment, stdin=subprocess.DEVNULL,
                                 stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
