@@ -3,6 +3,58 @@
 What stupid simulator changes relative to upstream [OpenDeviceHub](https://github.com/Mastersam07/OpenDeviceHub) (forked from `dev` at `e50f07f`,
 v0.2.0), and what has been verified where. Newest first.
 
+## AWS Lambda MicroVMs
+
+`stupidsim-linux` 0.8.14 runs unchanged on AWS Lambda MicroVMs (x86-64, us-east-1), and copies start from a memory
+snapshot of a booted device. Tested 23 Dec 2026, iOS 27.2, managed base image `al2023-1` version 4, 2 GB baseline.
+
+- **The machine.** The container image can be Ubuntu 24.04 (`public.ecr.aws/ubuntu/ubuntu:24.04`), so `cloud-setup.sh`
+  works as it is. Linux 6.1.189 (no `PROCMAP_QUERY`, so `DSERVER_INLINE=0` applies), root with every capability given
+  `additionalOsCapabilities: ["ALL"]`, `/dev/fuse`, FUSE, overlay and bind mounts, user and mount namespaces. A 2 GB
+  baseline shows 4 vCPUs and 8 GB, the peak it may burst to, and 32 GB of disk. `/dev/shm` and `/run` are 64 MB each.
+- **CPUs.** AWS builds one snapshot per CPU generation, Ice Lake and Sapphire Rapids, by running the image's entrypoint
+  on each. Every copy had `cpu_key` `5429f5fc`, which the store has a cache for.
+- **Without a snapshot:** setup 64 s, first boot 48 s, next boot 28 s. `ui-tree` after a minute idle 0.64 s, then 0.16
+  to 0.18 s. Screenshot, `ui-tree` and a tap opening Settings worked; `--verify` gave up on that tap after its 3 s.
+- **A plain snapshot of the booted device is too slow.** Copies answered HTTP in 5 to 6 s, but the first screenshot took
+  58 to 130 s, and Settings had not opened when the test gave up (400 s twice, 200 s once). 5.6 GB of page cache was
+  1.1 GB in a copy looked at two minutes after its start, and processes sat in `folio_wait_bit_common`, reading their
+  programs back from a cold disk.
+- **Locking the files in use into memory fixes most of it.** Before `/ready` answered 200, a process mapped every file
+  other processes had mapped (`/proc/<pid>/map_files`) and then those under x86Sim's, the runtime's and `/usr`'s
+  directories, and called `mlock` on the pages `mincore` reported resident: 3.6 GB, its cap, with 1.0 to 1.4 GB left
+  out. Settings was also opened once before the snapshot, which the plain image did not do, so the two images differ in
+  that as well. About 6 GB of the 8 GB is then in use, and 2 GB available.
+
+From the start request to the client seeing the result, locked image:
+
+| | answers HTTP | first screenshot | Settings open after a tap |
+|---|---|---|---|
+| first ever start (Sapphire Rapids) | 5.7 s | 11.2 s | 23.7 s |
+| again, Sapphire Rapids, twice | 5.2, 5.7 s | 5.8, 6.5 s | 34.9, 21.8 s |
+| again, first one seen on Ice Lake | 5.2 s | 31.2 s | 46.5 s |
+| 4 at once | 5.3 to 5.5 s | 6.0 to 6.2 s | 12.2 to 27.1 s |
+| after 31 min without a start (Ice Lake) | 4.5 s | 5.2 s | 32.6 s |
+| resume after 5 s suspended | 0.3 s | 1.3 s | 11.5 s |
+| resume after 10 min suspended | 1.0 s | 3.1 s | 12.8 s |
+
+- `ui-tree` in a copy after a minute idle: 0.33 s, then 0.15 to 0.21 s. Suspending took 4.4 s.
+- **Opening the first app is still slow**, and one tap failed because `simhid` did not answer within 2 s. That tap came
+  with about 5,000 slow disk reads. What the cap left out was not tried in a bigger machine.
+- **The copies.** No out-of-memory kill, segfault or crash report in the 12 checked. The clock was right within 0.2 s,
+  also after a resume. The same in every copy: simulator UDID, MAC address, hostname, an empty `/etc/machine-id`, and
+  the boot ID (one per CPU generation, even across the two images). Different: `/dev/urandom` output and IPv6 address.
+- **Quota.** "Max allocated X86_64 MicroVM memory" was 8 GB and counts baselines: 4 copies ran and the 5th was refused.
+  So 8 copies at once were not tested.
+- **Cost** (AWS's price list, x86-64): $0.0000326557 per vCPU-second and $0.0000043235 per GB-second. The 2 GB baseline
+  is $0.149 an hour, and everything at its peak $0.595. A copy used 0.5 vCPU idle and 2 vCPU when driven, with about
+  6 GB in use, which gives an estimated $0.21 and $0.33 an hour. Snapshots: read $0.00155 a GB, write $0.0038 a GB,
+  storage $0.000111 a GB-hour. Memory is 8 to 8.6 GB and the disk 20.5 GB, so a start is about $0.013, or $0.045 if the
+  disk is billed as read too; suspending about $0.03, and staying suspended $0.001 to $0.003 an hour. Keeping one image
+  (two CPU generations) is about $4.60 a month. None of this was checked against a bill.
+- Not tested: the plain image's first ever start (the test script failed on a 502), 8 copies at once, long suspensions,
+  installing and running an app, and a larger baseline.
+
 ## Linux before 6.11: the idle device stalled
 
 `stupidsim-linux boot` sets `DSERVER_INLINE=0` for x86Sim when the kernel lacks the `PROCMAP_QUERY` ioctl (added in
