@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 
 /// One frame from x86Sim's framebuffer: BGRA rows, portrait native, `stride` bytes apart.
 public struct X86SimFrame: Sendable, Equatable {
@@ -53,11 +58,43 @@ public struct X86SimFrame: Sendable, Equatable {
 ///
 /// simfb fills a slot other than the latest, then publishes it, so a reader copies the latest slot
 /// and keeps the copy only if that slot's seq has not changed meanwhile.
+///
+/// From version 3 (x86Sim 0.8) simfb publishes a changing screen only about once a second unless a
+/// reader asks for frames: `want` u64 at 48 is the time (CLOCK_REALTIME, nanoseconds) until which
+/// one does, and `held` u64 at 56 is 1 while simfb holds back a newer frame
+/// (docs/protocols/SIMFB.md, 0.19.1). Every read here asks first.
 public enum FrameRing {
     static let headerSize = 4096
     static let magic = Data("SFBR".utf8)
 
+    /// How long one read asks for frames, as x86Sim's own readers do (ring.rs).
+    static let wantedNanoseconds: UInt64 = 3_000_000_000
+    /// How long to wait for a frame simfb was holding back.
+    static let heldTimeout: TimeInterval = 0.25
+
+    /// Asks simfb for frames, and waits for the newest one if it was holding it back. A ring this
+    /// user may not write is read as it is: its newest frame is then at most about a second old.
+    static func requestFrames(at ring: URL) {
+        let file = open(ring.path, O_RDWR)
+        guard file >= 0 else { return }
+        defer { close(file) }
+        func word(at offset: off_t) -> UInt64? {
+            var value: UInt64 = 0
+            return pread(file, &value, 8, offset) == 8 ? UInt64(littleEndian: value) : nil
+        }
+        // The magic and the version, in one word.
+        guard let start = word(at: 0), start >> 32 >= 3,
+              UInt32(truncatingIfNeeded: start) == magic.littleEndian(UInt32.self, at: 0) else { return }
+        var now = timespec()
+        clock_gettime(CLOCK_REALTIME, &now)
+        var until = (UInt64(now.tv_sec) * 1_000_000_000 + UInt64(now.tv_nsec) + wantedNanoseconds).littleEndian
+        guard pwrite(file, &until, 8, 48) == 8 else { return }
+        let deadline = Date().addingTimeInterval(heldTimeout)
+        while word(at: 56) == 1, Date() < deadline { usleep(2_000) }
+    }
+
     public static func latest(at ring: URL) throws -> X86SimFrame {
+        requestFrames(at: ring)
         let data: Data
         do {
             // Mapped, not read: the ring holds several full frames, and only one is copied.
@@ -99,6 +136,7 @@ public enum FrameRing {
     /// screen published no frame in 5 s (x86Sim 0.5.0, iOS 27.2), so an old newest frame means a
     /// still screen.
     public static func lastPublished(at ring: URL) throws -> Date {
+        requestFrames(at: ring)
         let data: Data
         do {
             data = try Data(contentsOf: ring, options: .alwaysMapped)

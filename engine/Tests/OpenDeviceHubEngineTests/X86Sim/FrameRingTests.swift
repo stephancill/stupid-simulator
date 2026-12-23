@@ -61,6 +61,29 @@ import ImageIO
         #expect(throws: X86SimError.self) { try FrameRing.lastPublished(in: data) }
     }
 
+    private func words(_ version: UInt32, held: UInt64 = 0) throws -> (want: UInt64, waited: TimeInterval) {
+        var data = ring(width: 2, height: 2, stride: 8) { _, _ in (0, 0, 0) }
+        withUnsafeBytes(of: version.littleEndian) { data.replaceSubrange(4..<8, with: $0) }
+        withUnsafeBytes(of: held.littleEndian) { data.replaceSubrange(56..<64, with: $0) }
+        let file = FileManager.default.temporaryDirectory.appending(path: "ring-\(UUID().uuidString)")
+        try data.write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let start = Date()
+        _ = try FrameRing.latest(at: file)
+        return (try Data(contentsOf: file).littleEndian(UInt64.self, at: 48), Date().timeIntervalSince(start))
+    }
+
+    @Test func asksForFramesOnARingThatHoldsThemBack() throws {
+        let now = Date().timeIntervalSince1970
+        let ahead = Double(try words(3).want) / 1e9 - now
+        #expect(ahead > 2.9 && ahead < 30)
+        #expect(try words(3, held: 1).waited >= FrameRing.heldTimeout)
+    }
+
+    @Test func leavesAnOlderRingAlone() throws {
+        #expect(try words(2).want == 0)
+    }
+
     @Test func refusesSomethingElse() {
         var data = ring(width: 2, height: 2, stride: 8) { _, _ in (0, 0, 0) }
         data.replaceSubrange(0..<4, with: Data("NOPE".utf8))

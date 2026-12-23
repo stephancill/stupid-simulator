@@ -247,3 +247,9 @@ jobs:
           actual="$(curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/StupidSimulator.dmg" | sha256sum | cut -d' ' -f1)"
           [ "${actual}" = "${expected}" ] || { echo "::error::latest StupidSimulator.dmg is ${actual}, expected ${expected}"; exit 1; }
           echo "latest StupidSimulator.dmg matches ${expected}"
+      - name: Check what cloud setups get
+        # The runtime store is uploaded by hand after a release (RELEASING.md), so this warns rather than fails.
+        run: |
+          set -euo pipefail
+          scripts/check-store.sh "dist/stupidsim-${VERSION}-linux-x86_64.tar.gz" ||
+            echo "::warning::The runtime store does not serve ${VERSION} yet: upload the Linux package to it (RELEASING.md, step 8), or cloud setups keep installing the old one."

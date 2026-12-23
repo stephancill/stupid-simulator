@@ -104,6 +104,15 @@ Sparkle key pair, a feed repository served over HTTPS, and the Sparkle steps bel
    running copy first. The CLI link that **Install Command Line Tool** made keeps pointing at the new
    bundle.
 
+8. **Upload the Linux package to the runtime store**, as `packages/stupidsim-linux-x86_64.tar.gz`, and
+   `linux/cloud-setup.sh` as `cloud-setup.sh` if it changed. This is what cloud setups install, not
+   the GitHub release. If the release pins a new x86Sim, its warm parts must be in the store first
+   (docs/runbooks/new-ios-version.md, step 1). Then check it:
+
+   ```sh
+   scripts/check-store.sh build/stupidsim-<version>-linux-x86_64.tar.gz
+   ```
+
 ## The order that matters
 
 - **Sign inside out.** Sparkle's nested XPC services, then `Autoupdate`, then `Updater.app`, then

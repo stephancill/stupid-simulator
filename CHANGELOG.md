@@ -3,6 +3,20 @@
 The appcast generator reads this file. Each release is a `## <version>` heading, and everything
 under it until the next heading becomes that version's release notes in the update feed.
 
+## 0.8.13
+
+- On Linux, stupidsim now uses x86Sim 0.19.1 (was 0.7.4), with everything in its releases since:
+  devices that share more memory, pools of booted devices, and saved device states
+  (`x86sim pool`, `x86sim saved`).
+- Setting up a cloud session leaves out about 2 GB of translation cache that was fetched and never
+  used, and unpacks a much smaller device.
+- A device that is stopped by a crash while booting is reported at once, with the end of its log,
+  instead of after the full wait.
+- The first element tree read starts a helper in the device that keeps running, as before, with
+  x86Sim 0.19.1's way of starting programs.
+- The translation cache now depends on the CPU. On a CPU the store has no cache for, setup says so,
+  and the device is slower until it has translated what it runs.
+
 ## 0.8.12
 
 - Agent skill: temporary simulators made with `sim_temp.py create` use about half the memory and

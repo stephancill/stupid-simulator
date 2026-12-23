@@ -11,8 +11,8 @@
 # downloaded, not bundled.
 set -euo pipefail
 
-X86SIM_VERSION=0.7.4
-X86SIM_SHA256=69e66cefa33c41c910a8a3cebad92e088bdbfca345012a4eb8ecfac5279ab3cc
+X86SIM_VERSION=0.19.1
+X86SIM_SHA256=876e23ba43ed68b48d394f07f8227303ff1be42ca21a88efc81858250d1541dd
 X86SIM_URL="https://github.com/x86sim/x86sim/releases/download/v${X86SIM_VERSION}/x86sim-${X86SIM_VERSION}-x86_64.AppImage"
 
 prefix="${HOME}/.local"
@@ -31,7 +31,7 @@ install -m 0755 "${here}/bin/stupidsim" "${prefix}/bin/stupidsim"
 install -m 0755 "${here}/bin/stupidsim-linux" "${prefix}/bin/stupidsim-linux"
 install -m 0755 "${here}/libexec/stupidsim/stupidsim-guest" "${prefix}/libexec/stupidsim/stupidsim-guest"
 install -m 0755 "${here}/libexec/stupidsim/stupidsim-webax.dylib" "${prefix}/libexec/stupidsim/stupidsim-webax.dylib"
-# Packages up to 0.8.9 carried a patched x86Sim 0.5.0 translator; x86Sim 0.7.4 has both fixes.
+# Packages up to 0.8.9 carried a patched x86Sim 0.5.0 translator; x86Sim 0.7.4 and later have both fixes.
 rm -rf "${prefix}"/libexec/stupidsim/libarm64jit-*.so "${prefix}/share/stupidsim/x86sim-patches"
 install -m 0644 "${here}/share/stupidsim/version" "${prefix}/share/stupidsim/version"
 echo "installed stupidsim $(cat "${here}/share/stupidsim/version") to ${prefix}/bin/stupidsim"
@@ -43,7 +43,7 @@ if [ "${fetch_x86sim}" = 1 ]; then
   if [ -f "${target}" ] && echo "${X86SIM_SHA256}  ${target}" | sha256sum -c --status; then
     echo "x86Sim ${X86SIM_VERSION} is already at ${target}"
   else
-    echo "downloading x86Sim ${X86SIM_VERSION} (about 180 MB)"
+    echo "downloading x86Sim ${X86SIM_VERSION} (about 210 MB)"
     curl -fL --progress-bar -o "${target}.part" "${X86SIM_URL}"
     echo "${X86SIM_SHA256}  ${target}.part" | sha256sum -c --status || {
       rm -f "${target}.part"

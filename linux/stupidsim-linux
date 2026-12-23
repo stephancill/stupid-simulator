@@ -40,8 +40,12 @@ signed too. Layout, per runtime build:
                                              RuntimeRoot (the simruntime's own plists)
     runtimes/<runtime>/packs/<name>.tar.zst  the files a manifest lists (base, then one per app)
     runtimes/<runtime>/manifests/<name>.txt  those lists
-    runtimes/<runtime>/warm/x86sim-<version>/jitcache.tar.zst
-                                             x86Sim's translation cache for the runtime, per x86Sim version
+    runtimes/<runtime>/warm/x86sim-<version>/frameworks.tar.zst
+                                             framework executables x86Sim extracts from the dyld cache, once per
+                                             machine (SERVICE_FRAMEWORKS_MARK)
+    runtimes/<runtime>/warm/x86sim-<version>/jitcache-<cpu>.tar.zst
+                                             x86Sim's translation cache for the runtime, per x86Sim version and
+                                             per set of CPU features (cpu_key)
     runtimes/<runtime>/warm/x86sim-<version>/device.tar.zst
                                              a device that has booted once on it with that x86Sim
     runtimes/<runtime>/warm/x86sim-<version>/device.json
@@ -57,7 +61,7 @@ runtime file from the index and fetches its unit from the store when it is first
 own writes into the runtime land in layers/upper. A file that cannot be fetched fails to open (EIO)
 and is logged in layers/lazy.log.
 
-Only Python's standard library, curl, tar, zstd and libfuse 3 are used. Verified with x86Sim 0.7.4
+Only Python's standard library, curl, tar, zstd and libfuse 3 are used. Verified with x86Sim 0.19.1
 and the iOS 27.2 runtime (24B8117) on Ubuntu 24.04.
 """
 import argparse
@@ -78,8 +82,8 @@ import tempfile
 import time
 import urllib.parse
 
-X86SIM_VERSION = "0.7.4"
-X86SIM_SHA256 = "69e66cefa33c41c910a8a3cebad92e088bdbfca345012a4eb8ecfac5279ab3cc"
+X86SIM_VERSION = "0.19.1"
+X86SIM_SHA256 = "876e23ba43ed68b48d394f07f8227303ff1be42ca21a88efc81858250d1541dd"
 X86SIM_URL = f"https://github.com/x86sim/x86sim/releases/download/v{X86SIM_VERSION}/x86sim-{X86SIM_VERSION}-x86_64.AppImage"
 DEFAULT_DEVICE = "agent"
 # The store's public read-only address (the bucket behind it is served anonymously, without listing)
@@ -340,12 +344,43 @@ def ensure_runtime_dir():
              f"there. Create it as root: mkdir -p {path} && chown {os.getuid()}:{os.getgid()} {path} && chmod 700 {path}")
 
 
+def boot_log(device):
+    return device + ".boot.log"
+
+
+def start_boot(device, env):
+    """Starts `x86sim ctl boot` detached. Without DISPLAY: the screen comes from simfb, not X, and Darling's iokitd
+    stalled boots on a DISPLAY whose server did not answer (docs/implementation-notes.md)."""
+    environment = dict(os.environ, SHELL="/bin/bash", X86SIM_DEVICE=device, A64_DEVICE=device, **env)
+    environment.pop("DISPLAY", None)
+    with open(boot_log(device), "w") as out:
+        return subprocess.Popen([launcher(), "x86sim", "ctl", "boot"], env=environment, stdin=subprocess.DEVNULL,
+                                stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+
+
+def wait_home(device, booting, timeout):
+    """Waits for the home screen, and stops waiting at once when the boot itself ends (it ends only with its device)."""
+    waiting = subprocess.Popen([launcher(), "x86sim", "wait", "home", str(timeout)],
+                               env=dict(os.environ, SHELL="/bin/bash", X86SIM_DEVICE=device, A64_DEVICE=device))
+    while waiting.poll() is None:
+        if booting.poll() is not None:
+            waiting.terminate()
+            waiting.wait()
+            break
+        time.sleep(0.2)
+    if booting.poll() is not None or waiting.returncode != 0:
+        with open(boot_log(device), errors="replace") as f:
+            tail = f.read()[-2000:]
+        what = f"ended with status {booting.returncode}" if booting.poll() is not None else f"did not reach the home screen in {timeout} s"
+        fail(f"the boot {what}; the end of {boot_log(device)}:\n{tail}")
+
+
 def boot(name, metal="auto", timeout=900):
     device = device_dir(name)
     if not os.path.isdir(device):
         fail(f"no device {name} at {device}")
     # One boot of a device at a time: an agent can start a boot in the background while it builds, and
-    # `stupid-app run --simulator` then boots the same device when the build is done. A second boot-a64.sh on a
+    # `stupid-app run --simulator` then boots the same device when the build is done. A second boot of a
     # booting device would start it again, so a boot that finds another one running waits for it, then boots only
     # if that one did not get the device up. The lock is released when the process exits, however it exits.
     lock = open(os.path.join(os.path.dirname(device), f".{os.path.basename(device)}.boot.lock"), "w")
@@ -365,17 +400,14 @@ def boot(name, metal="auto", timeout=900):
     runtime = device_runtime(device)
     if is_lazy(runtime):
         mount_lazy(runtime)
-    # SECS: boot-a64.sh sleeps this long after starting the device, before its summary and before returning; unset it
-    # is 90, so every boot took at least 90 s however early home came up. 20 is what x86Sim's own launcher passes
-    # (tools/launcher/core/src/instance.rs, 0.5.0); `wait home` below does the real waiting. What runs after the sleep
-    # is a report, and the launchd log it tails is only diagnostics.
-    env = dict(vulkan_env(metal), A64_KEEP="1", SECS="20")
-    # Without DISPLAY: the screen comes from simfb, not X. Darling's iokitd opens an X display on its main thread before
-    # it answers any Mach message, and every guest process that touches IOKit waits for it, so a DISPLAY whose server
-    # does not answer stalls the boot. x86Sim 0.3.0's iokitd still falls back to :0 without it (removed in 0.4.0); see
-    # docs/implementation-notes.md for the WSL 2 box where both hung.
-    run_x86sim(["shell", "-c", "cli/libexec/arm64/boot-a64.sh"], device=device, env=env, unset=("DISPLAY",))
-    run_x86sim(["x86sim", "wait", "home", str(timeout)], device=device)
+    # `x86sim ctl boot` with A64_KEEP=1 lives as long as the device, so it runs detached with its log in a file, as
+    # x86Sim's own launcher starts it (tools/launcher/core/src/instance.rs, 0.19.1); `wait home` below does the waiting.
+    # SECS is when it writes a summary to that log.
+    # X86SIM_MAX_LOAD=0: x86Sim refuses a boot while the load average is over twice the CPU count, which a build
+    # running beside the boot reaches on a 4-vCPU cloud machine. Its free memory check stays on.
+    env = dict(vulkan_env(metal), A64_KEEP="1", SECS="20", X86SIM_MAX_LOAD=os.environ.get("X86SIM_MAX_LOAD", "0"))
+    booting = start_boot(device, env)
+    wait_home(device, booting, timeout)
     if not is_booted(device):
         fail(f"{name} reached the home screen but its input socket does not answer")
     log(f"{name} booted in {time.time() - started:.0f} s")
@@ -383,7 +415,7 @@ def boot(name, metal="auto", timeout=900):
 
 def shutdown(name):
     device = device_dir(name)
-    run_x86sim(["shell", "-c", "cli/libexec/arm64/boot-a64.sh"], device=device, env={"A64_STOP_ONLY": "1"})
+    run_x86sim(["x86sim", "ctl", "boot", "--stop"], device=device)
     for _ in range(60):
         if not is_booted(device):
             return
@@ -583,6 +615,52 @@ def warm_key(runtime, name):
     return f"runtimes/{runtime}/warm/x86sim-{X86SIM_VERSION}/{name}"
 
 
+# dynarmic's HostFeature bits, in order (tools/launcher/core/src/key.rs host_features, 0.19.1), by /proc/cpuinfo's names
+CPU_FEATURES = ["ssse3", "sse4_1", "sse4_2", "avx", "avx2", "avx512f", "avx512cd", "avx512vl", "avx512bw", "avx512dq",
+                "avx512_bitalg", "avx512vbmi", "pclmulqdq", "f16c", "fma", "aes", "sha_ni", "popcnt", "bmi1", "bmi2", "abm", "gfni"]
+
+
+def cpu_key(cpuinfo=None):
+    """The CPU features x86Sim's translator uses, as the hash it puts in its cache's key (FNV-1a over the feature mask).
+    Translated code uses AVX-512, GFNI and so on where the CPU has them and x86Sim ignores a cache made for other
+    features, so the store has one per set of features."""
+    if cpuinfo is None:
+        with open("/proc/cpuinfo") as f:
+            cpuinfo = f.read()
+    fields = {}
+    for line in cpuinfo.split("\n\n")[0].splitlines():
+        name, _, value = line.partition(":")
+        fields[name.strip()] = value.strip()
+    flags = set(fields.get("flags", "").split())
+    mask = sum(1 << bit for bit, name in enumerate(CPU_FEATURES) if name in flags)
+    # FastBMI2: everything with BMI2 but AMD before Zen 3
+    if "bmi2" in flags and (fields.get("vendor_id") != "AuthenticAMD" or int(fields.get("cpu family", "0")) >= 0x19):
+        mask |= 1 << len(CPU_FEATURES)
+    digest = 2166136261
+    for byte in mask.to_bytes(8, "little"):
+        digest = ((digest ^ byte) * 16777619) & 0xFFFFFFFF
+    return f"{digest:08x}"
+
+
+def jitcache_name():
+    return f"jitcache-{cpu_key()}.tar.zst"
+
+
+def store_has(key):
+    """Whether the store has an object: its first byte is asked for, as presigned and signed reads are GETs. Only a
+    404 means no; anything else that fails is an error, not an absent object."""
+    command = read_command(key)
+    if command[-1].startswith("file://"):  # a store directory on this machine
+        return os.path.isfile(urllib.parse.unquote(command[-1][len("file://"):]))
+    result = subprocess.run([command[0], "-s", "-o", os.devnull, "-w", "%{http_code}", "-r", "0-0"] + [a for a in command[1:] if a != "-fsS"],
+                            text=True, stdout=subprocess.PIPE)
+    if result.stdout in ("200", "206"):
+        return True
+    if result.stdout == "404":
+        return False
+    fail(f"could not ask the store for {key} (HTTP {result.stdout}, curl {result.returncode})")
+
+
 def check_owned(directory):
     """The translation cache must belong to the user who boots (see fetch_and_extract): a cache unpacked by an older
     setup with the store builder's owner is refused rather than left to exhaust memory at boot."""
@@ -625,6 +703,31 @@ def pack_manifest(runtime, name, out):
     pack(extracted, listing.name, os.path.join(out, "packs", f"{name}.tar.zst"))
     os.remove(listing.name)
     shutil.copy(os.path.join(manifests_dir(), runtime, f"{name}.txt"), os.path.join(out, "manifests", f"{name}.txt"))
+
+
+# x86Sim (0.8 and later) extracts the executables of frameworks with XPC services from the runtime's dyld cache with
+# `ipsw`, and writes this file in RuntimeRoot when all are there (tools/launcher/core/src/cachefw.rs, 0.19.1). On a
+# 4-vCPU cloud machine that took over three minutes, so the store has them.
+SERVICE_FRAMEWORKS_MARK = ".x86sim-service-frameworks"
+
+
+def service_framework_files(runtime):
+    """The mark, and the executable of every framework with XPC services, relative to RuntimeRoot."""
+    root = runtime_root(runtime)
+    # On a lazy runtime the skeleton in layers/local has every directory; walking the mount asks the lazy file system
+    # for each one, which took minutes.
+    tree = runtime_root_unchecked(os.path.join(layers_dir(runtime), "local")) if is_lazy(runtime) else root
+    if not os.path.isfile(os.path.join(root, SERVICE_FRAMEWORKS_MARK)):
+        fail(f"{root} has no {SERVICE_FRAMEWORKS_MARK}: x86Sim has not extracted its frameworks' executables; boot the "
+             f"device once and shut it down")
+    found = [SERVICE_FRAMEWORKS_MARK]
+    for directory, dirs, _ in os.walk(os.path.join(tree, "System/Library")):
+        if not directory.endswith(".framework") or "XPCServices" not in dirs:
+            continue
+        executable = os.path.join(root, os.path.relpath(directory, tree), os.path.basename(directory)[:-len(".framework")])
+        if any(n.endswith(".xpc") for n in os.listdir(os.path.join(directory, "XPCServices"))) and os.path.isfile(executable):
+            found.append(os.path.relpath(executable, root))
+    return found
 
 
 def store_pack(device_name, manifests):
@@ -672,23 +775,31 @@ def store_build(device_name, manifests, warm_only=False):
         for name in manifests:
             pack_manifest(runtime, name, out)
 
+    with tempfile.NamedTemporaryFile("w", delete=False) as listing:
+        listing.writelines(os.path.join(root_rel, rel) + "\n" for rel in service_framework_files(runtime))
+    pack(extracted, listing.name, os.path.join(warm, "frameworks.tar.zst"))
+    os.remove(listing.name)
+
     build = runtime.split("-")[2]
     cache = os.path.join(x86sim_cache(), f"jc-{build}")
     with tempfile.NamedTemporaryFile("w", delete=False) as listing:
-        # All of it but locks: the AOT image, its work directory (installing an app adds to the
-        # image from it) and each process's live translations.
+        # The AOT image, its work directory (installing an app adds to the image from it) and each process's live
+        # translations. Not the locks, nor the relocated copies the first process of a boot makes from the image
+        # (<image>.<hash>.map and .map.idx, 2 GB): the hash covers the image's inode (dynarmic's a64_emit_x64.cpp), so
+        # on another machine they are never used, and that boot makes its own.
         for directory, _, files in os.walk(cache):
             rel = os.path.relpath(directory, x86sim_cache())
             listing.write(rel + "\n")
-            listing.writelines(os.path.join(rel, n) + "\n" for n in files if n != "lock" and not n.endswith(".lock"))
-    pack(x86sim_cache(), listing.name, os.path.join(warm, "jitcache.tar.zst"))
+            listing.writelines(os.path.join(rel, n) + "\n" for n in files
+                               if n != "lock" and not n.endswith((".lock", ".map", ".map.idx")))
+    pack(x86sim_cache(), listing.name, os.path.join(warm, jitcache_name()))
     os.remove(listing.name)
 
     with tempfile.NamedTemporaryFile("w", delete=False) as listing:
         for directory, dirs, files in os.walk(device):
             rel = os.path.relpath(directory, os.path.dirname(device))
             # Sockets do not survive a copy; the next boot makes them again. os_log's uuidtext
-            # tables hold the device's old path in a form device-repath.py cannot rewrite, and the
+            # tables hold the device's old path in a form `x86sim device repath` cannot rewrite, and the
             # device rebuilds them.
             if "/data/var/db/uuidtext" in "/" + rel:
                 continue
@@ -1260,8 +1371,9 @@ def setup(apps, name, no_boot, metal, runtime=None, features="lean"):
     jobs = []
     marker = os.path.join(rdir, ".stupidsim-parts")
     have = set(open(marker).read().split()) if os.path.exists(marker) else set()
-    parts = ["skeleton", "base", "metadata", "index"] + list(apps)
-    warm_part = f"jitcache-x86sim-{X86SIM_VERSION}"
+    frameworks_part = f"frameworks-x86sim-{X86SIM_VERSION}"
+    parts = ["skeleton", "base", "metadata", "index", frameworks_part] + list(apps)
+    warm_part = f"jitcache-x86sim-{X86SIM_VERSION}-{cpu_key()}"
     jitcache = os.path.join(x86sim_cache(), f"jc-{runtime.split('-')[2]}")
     # The fetched parts are the overlay's top layer (layers/local); the rest of the runtime is fetched on first use.
     extracted, local = os.path.join(rdir, "extracted"), os.path.join(layers_dir(runtime), "local")
@@ -1277,12 +1389,20 @@ def setup(apps, name, no_boot, metal, runtime=None, features="lean"):
             if part == "index":
                 jobs.append(pool.submit(fetch_file, f"{base}/lazy/index.sqlite.zst", os.path.join(layers_dir(runtime), "index.sqlite")))
                 continue
+            if part == frameworks_part:
+                jobs.append(pool.submit(fetch_and_extract, warm_key(runtime, "frameworks.tar.zst"), local))
+                continue
             key = f"{base}/skeleton.tar.zst" if part == "skeleton" else f"{base}/packs/{part}.tar.zst"
             jobs.append(pool.submit(fetch_and_extract, key, local))
         if warm_part not in have:
             # Another x86Sim's cache (or one from before caches were versioned) is replaced, not merged into.
             shutil.rmtree(jitcache, ignore_errors=True)
-            jobs.append(pool.submit(fetch_and_extract, warm_key(runtime, "jitcache.tar.zst"), x86sim_cache()))
+            if store_has(warm_key(runtime, jitcache_name())):
+                jobs.append(pool.submit(fetch_and_extract, warm_key(runtime, jitcache_name()), x86sim_cache()))
+            else:
+                log(f"the store has no translation cache for this CPU's features ({cpu_key()}); the device translates "
+                    f"iOS as it runs, slower at first")
+                os.makedirs(jitcache, exist_ok=True)
         fresh_device = not os.path.isdir(device)
         if fresh_device:
             scratch = tempfile.mkdtemp(dir=os.path.join(x86sim_data(), "var") if os.path.isdir(os.path.join(x86sim_data(), "var")) else None)
@@ -1304,12 +1424,12 @@ def setup(apps, name, no_boot, metal, runtime=None, features="lean"):
         shutil.rmtree(scratch, ignore_errors=True)
         with open(os.path.join(device, "name"), "w") as f:
             f.write(name + "\n")
-        # The device's stores keep its absolute path; x86Sim's own tool moves them (device-a64.py does the same for clones).
+        # The device's stores keep its absolute path; x86Sim's own tool moves them.
         # It deletes lsd's csstores (it cannot rewrite them), and LaunchServices then registers every bundle again on the
         # first boot (~65 CPU s of lsd). The store's template is made at a cloud session's path (root's), so there it
-        # needs no move and keeps them; device-repath.py also refuses a device whose path is the template's.
+        # needs no move and keeps them; `x86sim device repath` also refuses a device whose path is the template's.
         if os.path.realpath(template["path"]) != os.path.realpath(device):
-            repath = run_x86sim(["shell", "-c", f'python3 cli/libexec/arm64/device-repath.py "{device}" "{template["path"]}"'], capture=True, check=False)
+            repath = run_x86sim(["x86sim", "device", "repath", device, template["path"]], capture=True, check=False)
             if repath.returncode != 0:
                 fail(f"moving the device template's paths failed: {repath.stdout[-1500:]}")
     apply_features(device, features)

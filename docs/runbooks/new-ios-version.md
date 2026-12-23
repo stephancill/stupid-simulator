@@ -38,11 +38,14 @@ x86Sim first:
    `packaging/linux/install.sh` (they must match).
 
    A lazy machine is enough for the warm parts; it does not need the whole runtime. That is how
-   0.7.4's were made, in a cloud session: `stupidsim-linux setup --no-boot` with the previous pins
-   (the previous template device and the lazy runtime), then the new pins: install the new x86Sim
-   and its Darling, delete `~/.cache/x86sim/jc-<build>`, `stupidsim-linux mount`, `aot build
-   --full`, then put the previous template device back (clean, as fetched), `boot`, `shutdown`
-   and `store warm`. Try the parts before publishing with a fresh setup against a local server
+   0.19.1's were made, in a cloud session: `stupidsim-linux setup --no-boot` with the previous pins
+   (for the lazy runtime), then the new pins: install the new x86Sim and its Darling, delete
+   `~/.cache/x86sim/jc-<build>` and the old device, `stupidsim-linux mount`, `x86sim device create
+   --model "iPhone 17 Pro" --ios <version> agent` (this extracts the framework executables, a few
+   minutes), `boot`, `shutdown`, `aot build --full`. Then make the template: delete the device,
+   create it again, turn on the `lean` features as setup does (`apply_features`), `boot`, wait until
+   the machine is idle (the home screen shows before every icon is drawn), `shutdown`, `boot` and
+   wait once more, `shutdown`, `aot update`, and `store warm`. Try the parts before publishing with a fresh setup against a local server
    that serves them and passes every other key through to the store (`STUPIDSIM_PUBLIC_STORE`).
 3. For each runtime already in the store, build and publish the new x86Sim's warm parts. Do
    step 2 without fetching the runtime: run `aot build --full`, and check that it reports every
@@ -51,7 +54,12 @@ x86Sim first:
    template at a cloud session's path (next paragraph). Publish only
    the new `warm/x86sim-<version>/` files. The warm parts (translation cache, template device) live under
    `warm/x86sim-<version>/`, so the old version's stay, and machines on an older stupidsim keep
-   working. The runtime's skeleton, packs and lazy blobs do not depend on x86Sim; leave them.
+   working.
+
+   Since x86Sim 0.8 the translation cache's key holds the CPU's features, so each kind of host needs its
+   own `jitcache-<cpu>.tar.zst` (`cpu_key` in `linux/stupidsim-linux`; setup says when the store has
+   none). To add one, set up on such a machine, run `aot build --full` and `store warm` there, and
+   upload only that file. The runtime's skeleton, packs and lazy blobs do not depend on x86Sim; leave them.
    Then fold the first boot's files into the base again (step 6's last part): the new x86Sim
    may start daemons the old one did not.
 
@@ -167,7 +175,8 @@ stupidsim-linux store publish
 
 - the skeleton (directories, symlinks, the simruntime's own files);
 - a pack per manifest;
-- the translation cache;
+- the framework executables x86Sim extracts from the dyld cache;
+- the translation cache for this machine's CPU features;
 - the template device and its original path, under `warm/x86sim-<version>/`.
 
 It does not write `current.json`, the store's default runtime. To make a new runtime the
@@ -196,7 +205,8 @@ under their own `runtimes/<runtime>/` prefix until removed.
 Two more objects live at the store's root, outside `store build`, and are uploaded with curl
 (`--aws-sigv4 "aws:amz:auto:s3"` and the writer credentials) whenever they change:
 `cloud-setup.sh` (from `linux/`) and `packages/stupidsim-linux-x86_64.tar.gz` (the release's Linux
-tarball from `scripts/build-linux.sh`, which is what `cloud-setup.sh` installs).
+tarball from `scripts/build-linux.sh`, which is what `cloud-setup.sh` installs). Check them with
+`scripts/check-store.sh <tarball>`; the release workflow warns when they are out of date.
 
 ## 7. Check setup from nothing
 

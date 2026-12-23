@@ -131,6 +131,15 @@ public struct X86SimInstall: Sendable, Hashable {
         )
     }
 
+    /// Starts `x86sim <arguments>` in a session of its own and returns its pid, its output going to `log`.
+    func startDetached(_ arguments: [String], device: X86SimDevice, log: String) throws -> pid_t {
+        try Self.start(
+            launcher.path, commandLine(arguments),
+            environment: ["X86SIM_DEVICE": device.directory.path, "A64_DEVICE": device.directory.path],
+            standardInput: "/dev/null", standardOutput: log, standardError: log, detached: true
+        )
+    }
+
     /// Runs `x86sim <arguments>` attached to this terminal, for x86Sim's viewer, and returns its
     /// exit status once it ends.
     public func runAttached(_ arguments: [String], device: X86SimDevice?) throws -> Int32 {
@@ -146,11 +155,30 @@ public struct X86SimInstall: Sendable, Hashable {
         _ executable: String, _ arguments: [String], environment: [String: String],
         standardInput: String?, standardOutput: String?, standardError: String?
     ) throws -> Int32 {
+        try wait(for: start(
+            executable, arguments, environment: environment,
+            standardInput: standardInput, standardOutput: standardOutput, standardError: standardError
+        ))
+    }
+
+    /// posix_spawn, in a session of its own when `detached`, so it outlives this process and its terminal.
+    static func start(
+        _ executable: String, _ arguments: [String], environment: [String: String],
+        standardInput: String?, standardOutput: String?, standardError: String?, detached: Bool = false
+    ) throws -> pid_t {
         #if canImport(Glibc)
         var actions = posix_spawn_file_actions_t()
+        var attributes = posix_spawnattr_t()
+        // POSIX_SPAWN_SETSID, which glibc's headers only define with _GNU_SOURCE.
+        let setsid: Int16 = 0x80
         #else
         var actions: posix_spawn_file_actions_t?
+        var attributes: posix_spawnattr_t?
+        let setsid = Int16(POSIX_SPAWN_SETSID)
         #endif
+        posix_spawnattr_init(&attributes)
+        defer { posix_spawnattr_destroy(&attributes) }
+        if detached { posix_spawnattr_setflags(&attributes, setsid) }
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         if let standardInput { posix_spawn_file_actions_addopen(&actions, 0, standardInput, O_RDONLY, 0) }
@@ -165,14 +193,28 @@ public struct X86SimInstall: Sendable, Hashable {
             envp.forEach { free($0) }
         }
         var pid: pid_t = 0
-        let spawned = posix_spawn(&pid, executable, &actions, nil, argv, envp)
+        let spawned = posix_spawn(&pid, executable, &actions, &attributes, argv, envp)
         guard spawned == 0 else {
             throw X86SimError.failed("Could not start \(executable): \(String(cString: strerror(spawned))).")
         }
+        return pid
+    }
+
+    static func wait(for pid: pid_t) throws -> Int32 {
         var status: Int32 = 0
         while waitpid(pid, &status, 0) < 0 {
-            guard errno == EINTR else { throw X86SimError.failed("Lost track of \(executable): \(String(cString: strerror(errno))).") }
+            guard errno == EINTR else { throw X86SimError.failed("Lost track of process \(pid): \(String(cString: strerror(errno))).") }
         }
+        return exitStatus(status)
+    }
+
+    /// The exit status of a process that has ended, or nil while it runs.
+    static func statusIfEnded(_ pid: pid_t) -> Int32? {
+        var status: Int32 = 0
+        return waitpid(pid, &status, WNOHANG) == pid ? exitStatus(status) : nil
+    }
+
+    private static func exitStatus(_ status: Int32) -> Int32 {
         // WIFEXITED / WEXITSTATUS, which Swift does not import as functions.
         let signal = status & 0x7f
         return signal == 0 ? (status >> 8) & 0xff : 128 + signal

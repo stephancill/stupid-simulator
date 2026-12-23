@@ -3,6 +3,69 @@
 What stupid simulator changes relative to upstream [OpenDeviceHub](https://github.com/Mastersam07/OpenDeviceHub) (forked from `dev` at `e50f07f`,
 v0.2.0), and what has been verified where. Newest first.
 
+## x86Sim 0.19.1
+
+`stupidsim-linux` and `packaging/linux/install.sh` pin x86Sim 0.19.1 (was 0.7.4), for its pools of
+booted devices, saved device states, and more memory shared between
+devices. What had to change:
+
+- **Booting.** `cli/libexec/arm64/boot-a64.sh` is gone; `x86sim ctl boot` replaces it and lives as
+  long as the device. `stupidsim-linux boot` starts it detached, with its output in
+  `var/<device>.boot.log`, and stops waiting for the home screen when that process ends. `shutdown`
+  is `x86sim ctl boot --stop`, and moving a device's paths is `x86sim device repath`.
+- **Load limit.** x86Sim refuses a boot while the load average is over twice the CPU count. A build
+  next to the boot reaches that on 4 vCPUs, so `boot` sets `X86SIM_MAX_LOAD=0` unless it is set. The
+  free memory check stays.
+- **Frames.** The frame ring is version 3: a changing screen is published only about once a second
+  unless a reader writes "frames wanted until" into the ring's header (`want`, u64 at 48).
+  `FrameRing` does so on every read and waits up to 0.25 s for a frame being held back (`held`, 56).
+- **The helper in the device.** `x86sim spawn` used to leave its program running when its timeout
+  passed; now it ends it. `GuestServer` starts spawn in a session of its own and kills it once the
+  server answers. A service in the device started the server, so the server stays, and ends with the
+  device.
+- **Framework executables.** The first use of a runtime extracts the executables of frameworks with
+  XPC services from the dyld cache with `ipsw`: 148 files, 558 MB, over 3 minutes on 4 vCPUs. The
+  store has them as `warm/x86sim-<version>/frameworks.tar.zst` (161 MB), and setup unpacks them
+  with the runtime.
+- **The translation cache depends on the CPU.** Its key now holds the CPU features the translator
+  uses, since code made with AVX-512 or GFNI dies elsewhere. The store's cache is named after them:
+  `jitcache-<cpu>.tar.zst`, `cpu_key()` being the same hash as x86Sim's `host_feature_hash`. The one
+  published, `5429f5fc`, was made on the Xeon (AVX-512, GFNI, SHA) of a Claude Code cloud session.
+  On any other CPU setup says the store has none and the device translates iOS as it runs: with
+  no cache a new device's first boot took 6 minutes here instead of 3.
+- **2 GB less to unpack.** The cache used to include the image's relocated copy, `<image>.<hash>.map`
+  and `.map.idx`. The hash covers the image's inode and modification time (dynarmic's
+  `a64_emit_x64.cpp`), so no other machine ever used them: the first boot wrote its own beside them.
+  `store build` leaves them out, along with every lock.
+- **Template device.** Made new with `x86sim device create` rather than carried over: 0.12 GB packed
+  (0.7.4's was 1.03 GB).
+
+Verified on 23 Dec 2026 in a Claude Code cloud session (Firecracker, kernel 6.18.44, 4 vCPU, 16 GB,
+Ubuntu 24.04), iOS 27.2 (24B8117):
+
+- `cloud-setup.sh` on a machine wiped of everything, the new files served locally and every other key
+  passed on to the store: 89 s, then a first boot of 46 s (0.7.4 the same day: 95 s and 60 s).
+  Later boots took 28 s. That first boot fetched 15 units on first use; the base pack was not
+  rebuilt for them.
+- `ui-tree` 0.65 s the first time, then 0.26 s. `tap`, `rotate`, `button home`, `type --verify`,
+  `paste` and `copy`, `screenshot`. The first opening of Settings > General took longer than the 3 s
+  `--verify` waits, so that tap was reported as unchanged though it worked.
+- A page in Safari that starts a web worker answered 2 s after `openurl` (20 s on 0.7.4). The drawn page
+  followed its accessibility tree by up to 2 s.
+- `x86sim saved save` 0.8 s, `saved restore` to a new device 0.7 s, which then booted in 28 s.
+- `x86sim pool up 1 --from <saved>`: the device cloned in 0.7 s and was at its home screen 30 s after
+  the command. **It was not frozen while free:** x86Sim pauses a device through its systemd scope, and
+  a cloud session has no systemd user manager ("it cannot be paused").
+- The files went up through a short-lived Worker, as for 0.7.4 below, and each was read back from the
+  public store with a matching SHA-256.
+- Not done: the in-device helper compared with a Mac, notifications with the test host, and a CPU
+  other than the one above.
+
+The store had also been left behind: `packages/stupidsim-linux-x86_64.tar.gz`, which `cloud-setup.sh`
+installs, was still 0.8.9 (x86Sim 0.5.0) a month after 0.8.10, because nothing in the release steps
+uploaded it. It was replaced by 0.8.12 on 23 Dec 2026. `scripts/check-store.sh` compares the store with
+a release's package, RELEASING.md has the upload as a step, and the release workflow warns.
+
 ## Release workflow on a tag push, signed through stupid vault
 
 `.github/workflows/release.yml` runs on a pushed `v*` tag as well as by hand, in four jobs after

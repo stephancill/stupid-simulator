@@ -57,7 +57,7 @@ public struct X86SimDevice: Sendable, Hashable {
     public var orientationFile: URL { dataDirectory.appending(path: "orientation") }
 
     /// The shared-memory ring simfb publishes every frame to: where sim.env's SIMFB_RING puts it
-    /// (`/run/user/<uid>/...`, as boot-a64.sh reads it), else the `/dev/shm` link x86Sim's
+    /// (`/run/user/<uid>/...`, as x86Sim's boot reads it), else the `/dev/shm` link x86Sim's
     /// `config.sh` names after the directory (`device-a64` gives `x86sim-a64-simfb.ring`,
     /// `device-a64-<name>` gives `x86sim-a64-<name>-simfb.ring`). That link is named after the
     /// device and not the user, so with two users each with a device called agent, the second read
