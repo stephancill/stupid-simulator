@@ -32,6 +32,25 @@ tags. One workflow used to publish both, so when GitHub had no Mac runner for 0.
 package waited for it. Those tags don't match the vault's `refs/tags/v*`, and a Linux release is
 created with `--latest=false`, since `releases/latest/download/StupidSimulator.dmg` has to stay the app.
 
+## A translation cache for AMD
+
+The store has `warm/x86sim-0.19.1/jitcache-7702d5fd.tar.zst` for iOS 27.2: 1.44 GB, SHA-256 `6938b000...`, for CPUs with
+the features of an AMD EPYC 7003 (AVX2 but no AVX-512, FastBMI2, SHA). Made on 23 Dec 2026 on a Freestyle VM (4 vCPU,
+8 GB, Linux 6.1) as docs/runbooks/new-ios-version.md says: `aot build --full` built all 1,724 chunks (1,665 MB of code)
+in 114 s in 8 GB, then `store warm`; only this file was uploaded.
+
+Two copies of that VM, wiped and set up with 0.8.14's `cloud-setup.sh`, one with the cache and one without:
+
+| | without | with |
+|---|---|---|
+| first boot | 104 s | 86 s |
+| next boot | 67 s | 45 s |
+| memory used after the first boot | 4.2 GB | 2.9 GB |
+| after opening 8 apps | 6.9 GB | 4.5 GB |
+
+Opening an app was not clearly faster, once each. No process was killed for memory on either; an earlier device without
+the cache had lost 5 that way.
+
 ## x86Sim 0.19.1
 
 `stupidsim-linux` and `packaging/linux/install.sh` pin x86Sim 0.19.1 (was 0.7.4), for its pools of
@@ -60,6 +79,7 @@ devices. What had to change:
   uses, since code made with AVX-512 or GFNI dies elsewhere. The store's cache is named after them:
   `jitcache-<cpu>.tar.zst`, `cpu_key()` being the same hash as x86Sim's `host_feature_hash`. The one
   published, `5429f5fc`, was made on the Xeon (AVX-512, GFNI, SHA) of a Claude Code cloud session.
+  `7702d5fd` (AMD EPYC 7003, a Freestyle VM) was added later the same day, see "A translation cache for AMD".
   On any other CPU setup says the store has none and the device translates iOS as it runs: with
   no cache a new device's first boot took 6 minutes here instead of 3.
 - **2 GB less to unpack.** The cache used to include the image's relocated copy, `<image>.<hash>.map`
