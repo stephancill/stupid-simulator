@@ -80,7 +80,7 @@ in the tree:
   22 and 39 s to a screenshot. `start.sh` waits for it (29 to 32 s), reboots the device onto the new image, and refuses
   to be ready if it runs again.
 - Installing the app in a copy of the earlier 2 GB image got "no answer in 120 s", then finished later. Tried once.
-- **AWS ended copies by itself**: "Internal service error" while suspending, twice in 9 suspends of 4 GB copies, and a
+- **AWS ended copies by itself**: "Internal service error" while suspending, twice in 10 suspends of 4 GB copies, and a
   timeout of the suspend hook and of the run hook, once each, before the hooks' timeouts were set to 30 s.
 - Cost at this size, estimated as above: $0.30 an hour at the baseline and about $0.40 idle with 10.9 GB in use; a start
   $0.02, or $0.06 if the disk is billed; suspending about $0.05; about $6 a month to keep the image.
