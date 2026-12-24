@@ -40,7 +40,7 @@ From the start request to the client seeing the result, locked image:
 
 - `ui-tree` in a copy after a minute idle: 0.33 s, then 0.15 to 0.21 s. Suspending took 4.4 s.
 - **Opening the first app is still slow**, and one tap failed because `simhid` did not answer within 2 s. That tap came
-  with about 5,000 slow disk reads. What the cap left out was not tried in a bigger machine.
+  with about 5,000 slow disk reads. The next section tries a bigger machine.
 - **The copies.** No out-of-memory kill, segfault or crash report in the 12 checked. The clock was right within 0.2 s,
   also after a resume. The same in every copy: simulator UDID, MAC address, hostname, an empty `/etc/machine-id`, and
   the boot ID (one per CPU generation, even across the two images). Different: `/dev/urandom` output and IPv6 address.
@@ -53,7 +53,40 @@ From the start request to the client seeing the result, locked image:
   disk is billed as read too; suspending about $0.03, and staying suspended $0.001 to $0.003 an hour. Keeping one image
   (two CPU generations) is about $4.60 a month. None of this was checked against a bill.
 - Not tested: the plain image's first ever start (the test script failed on a 502), 8 copies at once, long suspensions,
-  installing and running an app, and a larger baseline.
+  and, on that day, an installed app and a larger baseline (next section).
+
+### Opening the first app sooner
+
+`linux/microvm/` has the test image: `Dockerfile`, the entrypoint `start.sh`, `lockcache.py` (locks the files in use into
+memory), `openapp.sh` (opens apps and waits for their own content) and `agent.py` (hooks). **`agent.py` runs any command
+sent to it as root**, behind the endpoint's token only, so it is for tests. Tested 24 Dec 2026 with Settings, Safari and
+Appium's build of Apple's UIKitCatalog 4.0.5.
+
+One image had everything together: a 4 GB baseline (4 GB and 2 vCPU, up to 16 GB), the app installed, all three apps
+opened once, then all resident files locked (8.1 to 9.1 GB). Six fresh copies, five of them then suspended for 60 s with
+the apps open in the background, and resumed. Times from the start or resume request, "open" being the app's own content
+in the tree:
+
+| | first screenshot | Settings opened first | UIKitCatalog opened first |
+|---|---|---|---|
+| fresh copy | 7.6 to 10.2 s | 13.8, 15.0, 20.6, 21.2 s | 39.9, 49.3 s |
+| resumed copy | 1.3 to 2.2 s | 9.1, 10.0, 10.4, 11.6 s | 5.7 s |
+
+- After the tap, Settings opened in 4.0 to 9.7 s in a fresh copy and 5.4 to 7.9 s in a resumed one when it was first.
+  Safari, always second, took 10 to 32 s in a fresh copy and 1.1 to 6.0 s in a resumed one.
+- UIKitCatalog's two fresh times include lost taps: it needed 2 and 3, and the script waits 25 s before it taps again.
+- **An installed app must be translated before the snapshot.** `x86sim install` queues a background job that uses up to
+  4 GB and writes a new image of all translated code. Snapshots taken during it (two images) resumed it in every copy:
+  22 and 39 s to a screenshot. `start.sh` waits for it (29 to 32 s), reboots the device onto the new image, and refuses
+  to be ready if it runs again.
+- Installing the app in a copy of the earlier 2 GB image got "no answer in 120 s", then finished later. Tried once.
+- **AWS ended copies by itself**: "Internal service error" while suspending, twice in 9 suspends of 4 GB copies, and a
+  timeout of the suspend hook and of the run hook, once each, before the hooks' timeouts were set to 30 s.
+- Cost at this size, estimated as above: $0.30 an hour at the baseline and about $0.40 idle with 10.9 GB in use; a start
+  $0.02, or $0.06 if the disk is billed; suspending about $0.05; about $6 a month to keep the image.
+- Not separated: how much the bigger baseline, the locking and the opened apps each give. The images for each alone were
+  spoiled by the translation above, and the spending limit stopped a rebuild. Also not tested: a 60 s suspension against
+  a long one at this size, and more than two of these copies at once (the quota allows two).
 
 ## Linux before 6.11: the idle device stalled
 
