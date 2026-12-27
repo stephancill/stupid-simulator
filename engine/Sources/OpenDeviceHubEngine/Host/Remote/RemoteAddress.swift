@@ -73,7 +73,7 @@ public enum RemoteError: LocalizedError, Equatable {
         case .badAddress(let text):
             return "\"\(text)\" is not an address for --host. Give a name or address, such as simbox or simbox:7380."
         case .noToken(let host):
-            return "No token is saved for \(host). Run `stupidsim connect \(host)` with the token `stupidsim-linux serve` prints there."
+            return "\(host) asks for a token, and none is saved for it. Run `stupidsim connect \(host)` with the token `stupidsim-linux serve` prints there."
         case .refused(let host):
             return "\(host) refused the token: it expired, was revoked, or is not an agent token. Get a new one there with `stupidsim-linux serve`, then run `stupidsim connect \(host)`."
         case .unreachable(let host, let reason):

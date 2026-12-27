@@ -7,12 +7,13 @@ import Foundation
 /// add libcurl and libxml2 to the statically linked Linux build.
 public struct RemoteClient: Sendable {
     public let address: RemoteAddress
-    public let token: String
+    /// Nil for a server that asks for none (`stupidsim-linux serve --no-token`).
+    public let token: String?
     let credentials: RemoteCredentials
 
     static let protocolVersion = "2025-06-18"
 
-    public init(address: RemoteAddress, token: String, credentials: RemoteCredentials = RemoteCredentials()) {
+    public init(address: RemoteAddress, token: String?, credentials: RemoteCredentials = RemoteCredentials()) {
         self.address = address
         self.token = token
         self.credentials = credentials
@@ -68,7 +69,7 @@ public struct RemoteClient: Sendable {
     private func result(of response: HTTPResponse) throws -> [String: Any] {
         switch response.status {
         case 200: break
-        case 401, 403: throw RemoteError.refused(host: address.base)
+        case 401, 403: throw token == nil ? RemoteError.noToken(host: address.base) : RemoteError.refused(host: address.base)
         default:
             let body = response.body.trimmingCharacters(in: .whitespacesAndNewlines).prefix(200)
             throw RemoteError.unexpected(host: address.base, reason: "HTTP \(response.status) \(body)")
@@ -108,12 +109,12 @@ public struct RemoteClient: Sendable {
         let body = String(decoding: try JSONSerialization.data(withJSONObject: message), as: UTF8.self)
         var options = [
             ("url", address.base + "/mcp"), ("request", "POST"), ("data-binary", body),
-            ("header", "Authorization: Bearer \(token)"),
             ("header", "Content-Type: application/json"),
             ("header", "Accept: application/json, text/event-stream"),
             ("header", "Expect:"),
             ("max-time", String(timeout)),
         ]
+        if let token { options.append(("header", "Authorization: Bearer \(token)")) }
         if let session { options.append(("header", "Mcp-Session-Id: \(session)")) }
         return HTTPResponse(try curl(options, arguments: ["--include"]), request: request)
     }

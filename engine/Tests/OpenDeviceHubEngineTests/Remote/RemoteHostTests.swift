@@ -42,7 +42,7 @@ import Testing
         defer { try? FileManager.default.removeItem(at: directory) }
         let credentials = RemoteCredentials(directory: directory)
         let simbox = try RemoteAddress("simbox"), other = try RemoteAddress("other")
-        #expect(throws: RemoteError.noToken(host: simbox.base)) { try credentials.token(for: simbox, environment: [:]) }
+        #expect(try credentials.token(for: simbox, environment: [:]) == nil)
 
         try credentials.save(token: "one", for: simbox)
         try credentials.save(token: "two", for: other)

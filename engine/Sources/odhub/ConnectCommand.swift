@@ -9,7 +9,8 @@ struct Connect: ParsableCommand {
         discussion: """
             Run `stupidsim-linux serve` on that machine to get a token. It is read from standard \
             input or $\(RemoteCredentials.environmentVariable), never from the command line, checked \
-            against the machine and saved where only you can read it. After that every command takes \
+            against the machine and saved where only you can read it. A machine that serves with \
+            --no-token needs neither a token nor this command. After that every command takes \
             `--host <address>`; $\(RemoteAddress.environmentVariable) does the same for all of them.
             """
     )
@@ -19,14 +20,26 @@ struct Connect: ParsableCommand {
 
     func run() throws {
         let address = try RemoteAddress(address)
-        let client = RemoteClient(address: address, token: try Self.readToken(for: address))
-        try client.connect()
+        let client = try Self.client(for: address)
         let devices = try RemoteHost(client: client).devices()
-        try RemoteCredentials().save(token: client.token, for: address)
+        if let token = client.token { try RemoteCredentials().save(token: token, for: address) }
 
         let running = devices.filter { $0.state == .booted }.map(\.name)
         print("connected to \(address.base): " + (running.isEmpty ? "no simulator is booted" : "\(running.joined(separator: ", ")) booted"))
         print("use it with: stupidsim --host \(self.address) list")
+    }
+
+    /// Asks for a token only where the server does.
+    private static func client(for address: RemoteAddress) throws -> RemoteClient {
+        do {
+            let open = RemoteClient(address: address, token: nil)
+            try open.connect()
+            return open
+        } catch RemoteError.noToken {
+            let client = RemoteClient(address: address, token: try readToken(for: address))
+            try client.connect()
+            return client
+        }
     }
 
     private static func readToken(for address: RemoteAddress) throws -> String {

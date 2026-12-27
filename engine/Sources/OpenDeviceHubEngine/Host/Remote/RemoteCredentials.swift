@@ -22,13 +22,13 @@ public struct RemoteCredentials: Sendable {
     private var tokens: URL { directory.appending(path: "hosts.json") }
     private var sessions: URL { directory.appending(path: "sessions.json") }
 
+    /// Nil when none is saved, which is right for a server that asks for none.
     public func token(
         for address: RemoteAddress,
         environment: [String: String] = ProcessInfo.processInfo.environment
-    ) throws -> String {
+    ) throws -> String? {
         if let token = environment[Self.environmentVariable], !token.isEmpty { return token }
-        guard let token = try read(tokens)[address.base] else { throw RemoteError.noToken(host: address.base) }
-        return token
+        return try read(tokens)[address.base]
     }
 
     public func save(token: String, for address: RemoteAddress) throws {

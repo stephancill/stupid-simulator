@@ -7,9 +7,9 @@ machines (cloud agent sessions, CI), and records what an app needs from the iOS 
         the translation cache and a booted-once device, boot it and wait for the home screen.
     stupidsim-linux boot [--device NAME] [--metal auto|gpu|software]
     stupidsim-linux shutdown [--device NAME]
-    stupidsim-linux serve --listen ADDRESS:PORT [--ttl 30d]
+    stupidsim-linux serve --listen ADDRESS:PORT [--ttl 30d | --no-token]
         Let other machines drive this one's simulators: starts x86Sim's server there and prints the token
-        `stupidsim connect` asks for.
+        `stupidsim connect` asks for. --no-token lets anyone who can reach the address in, until interrupted.
     stupidsim-linux trace begin [--device NAME]
         Shut the device down, mark every runtime file unread, and boot it again. Then use the app.
     stupidsim-linux trace end NAME [--base base]
@@ -74,16 +74,21 @@ import errno
 import fcntl
 import functools
 import hashlib
+import http.client
+import http.server
 import json
 import os
 import re
 import shutil
+import signal
 import socket
+import socketserver
 import stat
 import struct
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 
@@ -1474,36 +1479,215 @@ def object_text(key):
     return store_get(key).decode()
 
 
-def serve(listen, ttl):
-    """x86Sim's own server, and a link that can drive this machine's simulators and nothing else on it."""
+def host_and_port(listen):
+    host, _, port = listen.rpartition(":")
+    if not host or not port.isdigit():
+        fail(f"--listen takes an address and port, such as 0.0.0.0:7380, not {listen}")
+    return host.strip("[]"), int(port)
+
+
+def ask_server(listen, owner, path, body):
+    """x86Sim's own API, where its server listens: `x86sim serve link` asks 127.0.0.1 whatever that is, so it fails for
+    a server on a VPN's address alone (x86Sim 0.19.1)."""
+    host, port = host_and_port(listen)
+    connection = http.client.HTTPConnection({"0.0.0.0": "127.0.0.1", "::": "::1"}.get(host, host), port, timeout=30)
+    try:
+        connection.request("POST", path, json.dumps(body),
+                           {"Authorization": f"Bearer {owner}", "Content-Type": "application/json", "X-X86sim": "1"})
+        response = connection.getresponse()
+        answer = response.read()
+        if response.status != 200:
+            raise OSError(f"HTTP {response.status}")
+        return json.loads(answer)
+    finally:
+        connection.close()
+
+
+def agent_token(listen, owner, seconds):
+    """A new token for the device tools only, and when it expires."""
+    try:
+        link = ask_server(listen, owner, "/api/links", {"role": "agent-devices", "ttl_s": seconds})
+        return link["token"], link["expires"]
+    except (OSError, http.client.HTTPException, ValueError, KeyError) as error:
+        fail(f"x86Sim's server at {listen} gave no token: {error or type(error).__name__}")
+
+
+def server_status():
+    """Where x86Sim's server listens and its owner's token, or None when it is not running."""
+    status = run_x86sim(["serve", "status"], check=False, capture=True).stdout
+    listening = re.search(r"listening on (\S+)", status)
+    owner = re.search(r"\?t=([^\s&]+)", status)
+    return (listening.group(1), owner.group(1)) if listening and owner else None
+
+
+def start_server(listen):
     result = run_x86sim(["serve", "--bg", "--listen", listen], check=False, capture=True)
     if result.returncode != 0:
         fail(f"x86sim serve did not start: {result.stdout.strip()[-2000:]}")
+    return server_status() or fail("x86sim serve started and then stopped")
+
+
+def serve(listen, ttl):
+    """x86Sim's own server, and a token that can drive this machine's simulators and nothing else on it."""
+    amount = re.fullmatch(r"(\d+)([smhd])", ttl)
+    if not amount or int(amount.group(1)) == 0:
+        fail(f"--ttl takes a number and s, m, h or d, such as 12h or 30d, not {ttl}")
+    seconds = int(amount.group(1)) * {"s": 1, "m": 60, "h": 3600, "d": 86400}[amount.group(2)]
+    _, port = host_and_port(listen)
     # A server that is already running answers for --bg, whatever address it listens on.
-    status = run_x86sim(["serve", "status"], capture=True).stdout
-    listening = re.search(r"listening on (\S+)", status)
-    if not listening or listening.group(1) != listen:
-        fail(f"x86Sim's server is already running on {listening.group(1) if listening else 'another address'}, not {listen}: "
+    listening, owner = start_server(listen)
+    if listening != listen:
+        fail(f"x86Sim's server is already running on {listening}, not {listen}: "
              "stop it with `x86sim serve stop`, then run this again")
-    link = run_x86sim(["serve", "link", "--agent", "--devices", "--ttl", ttl], capture=True).stdout
-    token = re.search(r"Bearer ([^\"'\s]+)", link)
-    if not token:
-        fail("x86sim serve link printed no agent token")  # not its output, which could hold one in another form
-    expires = re.search(r"expires in (\d+) min", link)  # as asked for: the server caps it at 30 days
-    lasts = f" for {min(int(expires.group(1)) / 1440, 30):.3g} days" if expires else ""
-    port = listen.rsplit(":", 1)[-1]
+    token, expires = agent_token(listen, owner, seconds)
     host = f"{socket.gethostname()}:{port}"
     print(f"""Serving this machine's simulators on {listen}. On another machine that can reach it:
 
   stupidsim connect {host}
   stupidsim --host {host} list
 
-connect asks for this token, which can drive the simulators here{lasts}:
+connect asks for this token, which can drive the simulators here for {(expires - time.time()) / 86400:.3g} days:
 
-  {token.group(1)}
+  {token}
 
 To watch in a browser, or cancel a token (under Share), open the control link from: x86sim serve status
 To stop serving: x86sim serve stop""")
+
+
+class OpenRelay(http.server.BaseHTTPRequestHandler):
+    """Passes MCP requests on to x86Sim's server with a devices-only token of its own, so the caller needs none.
+
+    x86Sim takes a request from this machine without a token for its owner's, who may do anything here. So a request
+    always goes on with the relay's token and marked as forwarded, and is rebuilt rather than copied, one to a
+    connection, so that nothing a caller sends can pass for a request of this machine's own."""
+
+    protocol_version = "HTTP/1.1"  # answers Expect: 100-continue, which curl sends with an upload
+    timeout = 60
+    # What the server needs to know. Anything else, such as another proxy's word on who is asking, stays here.
+    PASSED = ("Host", "Accept", "Content-Type", "Mcp-Session-Id", "Mcp-Protocol-Version", "Last-Event-ID", "Range")
+
+    def relay(self):
+        self.close_connection = True
+        # Without a token, this is what keeps a web page someone on the network has open from driving the simulators:
+        # browsers name the page in Origin, also when the page has pointed its own name at this address.
+        if self.headers.get("Origin") is not None or self.headers.get("Sec-Fetch-Site") is not None:
+            return self.refuse(403, "requests from a web page are refused")
+        path = self.path.split("?")[0]
+        if not re.fullmatch(r"/mcp(/[^/?#]+)*", path) or ".." in urllib.parse.unquote(path).split("/"):
+            return self.refuse(404, "only /mcp is served here")
+        lengths = self.headers.get_all("Content-Length", [])
+        if "Transfer-Encoding" in self.headers or len(lengths) > 1 or not all(re.fullmatch(r"[0-9]+", n) for n in lengths):
+            return self.refuse(411, "send the body with one Content-Length")
+        length = int(lengths[0]) if lengths else 0
+        headers = {name: self.headers[name] for name in self.PASSED if name in self.headers}
+        headers.update({"Content-Length": str(length), "X-Forwarded-For": self.client_address[0]})
+        upstream = None
+        try:
+            headers["Authorization"] = f"Bearer {self.server.token()}"
+            upstream = http.client.HTTPConnection(*self.server.upstream, timeout=1800)  # a call may run for long
+            upstream.request(self.command, self.path, self.body(length), headers)
+            response = upstream.getresponse()
+        except (OSError, http.client.HTTPException, ValueError, KeyError):
+            if upstream:
+                upstream.close()
+            return self.refuse(502, "x86Sim's server does not answer")
+        self.send_response_only(response.status, response.reason)
+        for name, value in response.getheaders():
+            if name.lower() not in ("connection", "transfer-encoding", "keep-alive"):
+                self.send_header(name, value)
+        self.send_header("Connection", "close")
+        self.end_headers()
+        while data := response.read1(65536):
+            self.wfile.write(data)
+            self.wfile.flush()
+        upstream.close()
+
+    do_GET = do_POST = do_PUT = do_DELETE = relay
+
+    def body(self, length):
+        while length and (data := self.rfile.read1(min(length, 1 << 20))):
+            length -= len(data)
+            yield data
+
+    def refuse(self, status, reason):
+        body = json.dumps({"error": reason}).encode()
+        self.send_response_only(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def handle(self):
+        try:
+            super().handle()
+        except OSError:
+            pass  # the caller hung up
+
+    def log_message(self, *_):
+        pass
+
+
+class OpenServer(socketserver.ThreadingTCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def __init__(self, listen, server, owner):
+        host, port = host_and_port(listen)
+        self.address_family = socket.AF_INET6 if ":" in host else socket.AF_INET
+        self.server, self.owner = server, owner
+        self.upstream = host_and_port(server)
+        self.link, self.lock = None, threading.Lock()
+        super().__init__((host, port), OpenRelay)
+
+    def token(self):
+        """Renewed before the 30 days the server allows; callers' sessions end then and they open new ones."""
+        with self.lock:
+            if not self.link or self.link["expires"] - time.time() < 3600:
+                self.link = ask_server(self.server, self.owner, "/api/links",
+                                       {"role": "agent-devices", "ttl_s": 30 * 86400, "label": "no-token"})
+            return self.link["token"]
+
+    def revoke(self):
+        if self.link:
+            ask_server(self.server, self.owner, "/api/links/revoke", {"id": self.link["token"][:6]})
+
+
+def serve_open(listen):
+    """The same for anyone who can reach the address, until interrupted: x86Sim's server has no such mode, so it stays
+    on this machine and OpenRelay answers the network."""
+    _, port = host_and_port(listen)
+    running = server_status()
+    server, owner = running or start_server("127.0.0.1:7381")  # or the next free port
+    if host_and_port(server)[0] != "127.0.0.1":
+        fail(f"x86Sim's server is already running on {server}: stop it with `x86sim serve stop`, then run this again")
+    try:
+        try:
+            relay = OpenServer(listen, server, owner)
+        except OSError as error:
+            fail(f"cannot listen on {listen}: {error.strerror or error}"
+                 + (" (x86Sim's own server is there: stop it with `x86sim serve stop`)" if server == listen else ""))
+        signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+        try:
+            relay.token()
+            print(f"""Serving this machine's simulators on {listen} WITHOUT a token: anyone who can reach that address can
+install apps on them, drive them and read their screens, though nothing else on this machine. From there:
+
+  stupidsim --host {socket.gethostname()}:{port} list
+
+Runs until you press Control-C.""", flush=True)
+            relay.serve_forever()
+        except KeyboardInterrupt:
+            print()
+        finally:
+            relay.server_close()
+            try:
+                relay.revoke()
+            except (OSError, http.client.HTTPException, ValueError):
+                pass  # the server is gone, and the token with it
+    finally:
+        if not running:
+            run_x86sim(["serve", "stop"], check=False, capture=True)
 
 
 def main():
@@ -1528,7 +1712,10 @@ def main():
     p = commands.add_parser("serve", help="let other machines drive this one's simulators, with stupidsim --host")
     p.add_argument("--listen", required=True, metavar="ADDRESS:PORT",
                    help="the address to accept connections on, such as 0.0.0.0:7380 for every network this machine is on")
-    p.add_argument("--ttl", default="30d", help="how long the token works, at most 30d (default: 30d)")
+    access = p.add_mutually_exclusive_group()
+    access.add_argument("--ttl", default="30d", help="how long the token works, at most 30d (default: 30d)")
+    access.add_argument("--no-token", action="store_true",
+                        help="let anyone who can reach the address in, until interrupted; for a network you trust")
     p = commands.add_parser("lazy-serve", help=argparse.SUPPRESS)
     p.add_argument("runtime")
     p.add_argument("--uid", type=int, default=os.getuid())
@@ -1553,7 +1740,7 @@ def main():
     elif a.command == "shutdown":
         shutdown(a.device)
     elif a.command == "serve":
-        serve(a.listen, a.ttl)
+        serve_open(a.listen) if a.no_token else serve(a.listen, a.ttl)
     elif a.command in ("mount", "unmount"):
         runtime = device_runtime(device_dir(a.device))
         if not is_lazy(runtime):
