@@ -3,6 +3,20 @@
 The appcast generator reads this file. Each release is a `## <version>` heading, and everything
 under it until the next heading becomes that version's release notes in the update feed.
 
+## 0.8.15
+
+- Drive simulators on another machine: `--host <address>` on any command, or `$STUPIDSIM_HOST`, uses
+  the simulators of a Linux machine that runs `stupidsim-linux serve`. `stupidsim connect` saves the
+  token that prints. It works over any network that joins the two, and the machine you use needs no
+  Xcode or x86Sim. A few commands, such as `app-switcher` and `notification`, are not available
+  there and say so.
+- New commands `install` and `launch` put an app on a simulator and open it, here or on another
+  machine.
+- On Linux, `ui-tree` coordinates and `tap --label` are right in landscape; taps missed before.
+- On Linux, `rotate landscapeLeft` and `landscapeRight` turn the way they do on a Mac. They were
+  swapped.
+- Agent skill: covers remote simulators, `install` and `launch`.
+
 ## 0.8.14
 
 - On Linux kernels before 6.11, a simulator left idle no longer stops answering for seconds at a

@@ -14,7 +14,7 @@ and device settings; the `scripts/` here wrap them with token-light output.
 
 ```bash
 stupidsim --version        # 0.3.1 or later; tap --label, wait and the optional UDID need 0.5.0 or later;
-                           # install, launch, connect and --host need a version after 0.8.14
+                           # install, launch, connect and --host need 0.8.15 or later
 stupidsim doctor           # every private symbol it needs, resolved from the active Xcode
 bash scripts/sim_health_check.sh
 ```
