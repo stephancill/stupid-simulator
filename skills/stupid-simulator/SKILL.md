@@ -1,6 +1,6 @@
 ---
 name: stupid-simulator
-description: Drive and inspect iOS and Apple TV (tvOS) simulators on Xcode 27+ (Device Hub era) with the stupidsim CLI from stupid simulator - read the accessibility tree, tap, swipe, type (capitals and symbols), press Home/Lock, press Siri Remote buttons on Apple TV, rotate, take screenshots, and verify that input actually landed with --verify. Also OCR for web content the tree cannot see, plus scripts for simulator lifecycle, app launch, permissions, push, location, appearance, status bar, logs, hang detection, app containers, accessibility audits, visual diffs, Xcode build/test and localization. Use for any iOS simulator testing, UI automation, screenshot, or debugging task, including when an app's UI must be checked after a code change.
+description: Drive and inspect iOS and Apple TV (tvOS) simulators on Xcode 27+ (Device Hub era) with the stupidsim CLI from stupid simulator - read the accessibility tree, tap, swipe, type (capitals and symbols), press Home/Lock, press Siri Remote buttons on Apple TV, rotate, take screenshots, install and launch apps, and verify that input actually landed with --verify. Works on a Mac, on Linux through x86Sim, and against simulators on another machine (--host). Also OCR for web content the tree cannot see, plus scripts for simulator lifecycle, app launch, permissions, push, location, appearance, status bar, logs, hang detection, app containers, accessibility audits, visual diffs, Xcode build/test and localization. Use for any iOS simulator testing, UI automation, screenshot, or debugging task, including when an app's UI must be checked after a code change.
 ---
 
 # stupid simulator
@@ -13,7 +13,8 @@ and device settings; the `scripts/` here wrap them with token-light output.
 ## Setup
 
 ```bash
-stupidsim --version        # 0.3.1 or later; tap --label, wait and the optional UDID need 0.5.0 or later
+stupidsim --version        # 0.3.1 or later; tap --label, wait and the optional UDID need 0.5.0 or later;
+                           # install, launch, connect and --host need a version after 0.8.14
 stupidsim doctor           # every private symbol it needs, resolved from the active Xcode
 bash scripts/sim_health_check.sh
 ```
@@ -38,6 +39,8 @@ there reports x86Sim, the in-device helper and each device's frames. Differences
   elements, when the device was booted with `stupidsim-linux boot`: tap links and fields by
   `--label` there instead of OCR. Content below Safari's toolbar is listed but not tappable; scroll
   it up first.
+- Up to 0.8.14, `tap --label` misses and `ui-tree` prints wrong coordinates in landscape. Update, or
+  turn the device back to portrait first.
 - `notification expand` and `reply` are refused; a payload with `"mutable-content": 1` needs
   `--skip-service-extension`. `view` opens x86Sim's own window.
 - The `scripts/` here wrap `xcrun simctl` and do not run on Linux. x86Sim's own command line
@@ -46,11 +49,27 @@ there reports x86Sim, the in-device helper and each device's frames. Differences
 
 ### A simulator on another machine
 
-With `$STUPIDSIM_HOST` set, or `--host <address>` on a command, every command drives the simulators of that machine,
-with the same arguments and output. `stupidsim install <App.app>` sends an app from this machine and installs it;
-`stupidsim launch <bundle-id> [-- args]` opens it. Set `$STUPIDSIM_UDID` from `stupidsim list`: it saves about a second
-a command. "No token is saved" or "refused the token" needs the person: they run `stupidsim-linux serve` there and
-`stupidsim connect <address>` here. `xcrun simctl` and `x86sim` never reach a remote device.
+With `$STUPIDSIM_HOST` set, or `--host <address>` on one command, `stupidsim` drives the simulators
+of that machine, with the same arguments and output. This machine needs no Xcode or x86Sim.
+
+```bash
+export STUPIDSIM_HOST=simbox:7380
+stupidsim list                                 # what is booted there
+export STUPIDSIM_UDID=<udid>                   # saves about a second on every command
+stupidsim install build/MyApp.app              # sent from this machine; up to about 25 s
+stupidsim launch com.example.myapp
+stupidsim wait --label "Sign in"               # then the usual loop
+```
+
+- **"No token is saved" or "refused the token" needs the person**: they run `stupidsim-linux serve
+  --listen <address>:7380` on that machine, then `stupidsim connect simbox:7380` on this one, which
+  asks for the token. Never ask for the token in chat or put it on a command line.
+- `app-switcher`, `notification`, `push --verify`, `view`, `doctor`, a `pinch` at an angle, and
+  `ui-tree` with `--at`, `--app` or `--focused` do not work remotely and say so. After a `push`,
+  take a `screenshot` to see the banner.
+- Nothing boots or shuts down a device remotely; the person does that there.
+- The `scripts/` here, `xcrun simctl` and `x86sim` ignore `$STUPIDSIM_HOST`: they act on this
+  machine's simulators, or fail. Use only `stupidsim` for a remote one.
 
 ### A throwaway Linux machine (Claude Code cloud session, CI)
 
@@ -135,6 +154,7 @@ stupidsim wait --label About                   # wait for the next screen instea
 
 | Need | Command |
 |---|---|
+| Install, open an app | `stupidsim install <udid> path/to/MyApp.app`, `stupidsim launch <udid> com.example.app [-- args]` (Linux and `--host` also take an `.ipa`, `.xcarchive`, `.zip` or `.tar.gz`) |
 | Accessibility tree | `stupidsim ui-tree <udid> [--labelled] [--json]` (`--json` frames are in points) |
 | System UI, other processes | `stupidsim ui-tree <udid> --springboard` (Notification Center, lock screen, home screen), `stupidsim ui-tree <udid> --at 0.88,0.93` (whatever is on top at a point) |
 | Tap | `stupidsim tap <udid> --label TEXT [--role R] [--id ID] [--index N] [--verify]`, or `--at X,Y` / `--x X --y Y`; `--long` for a long press |
