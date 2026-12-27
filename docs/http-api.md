@@ -4,7 +4,7 @@ Drive a simulator with plain HTTP requests, from any language and without instal
 install and open an app, read the screen, tap, type, take screenshots.
 
 The API is [x86Sim](https://github.com/x86sim/x86sim)'s MCP endpoint, the same one `stupidsim --host` uses, so an MCP
-client can connect to it directly. Everything below was run against x86Sim 0.19.1, the version stupidsim 0.8.15
+client can connect to it directly. Everything below was run against x86Sim 0.19.1, the version stupidsim 0.8.16
 installs. The simulators have to be on Linux; there is no server on a Mac.
 
 ## Start the server
@@ -16,7 +16,7 @@ stupidsim-linux serve --listen 0.0.0.0:7380              # prints a token
 stupidsim-linux serve --listen 0.0.0.0:7380 --no-token   # or: lets anyone in, until you press Control-C
 ```
 
-`--no-token`, and listening on one address such as a VPN's (`--listen 100.64.0.5:7380`), need a version after 0.8.15.
+`--no-token`, and listening on one address such as a VPN's (`--listen 100.64.0.5:7380`), need 0.8.16 or later.
 
 | | With a token | `--no-token` |
 |---|---|---|

@@ -64,7 +64,7 @@ stupidsim wait --label "Sign in"               # then the usual loop
 - **"asks for a token" or "refused the token" needs the person**: they run `stupidsim-linux serve
   --listen <address>:7380` on that machine, then `stupidsim connect simbox:7380` on this one, which
   asks for the token. Never ask for the token in chat or put it on a command line. A machine that
-  serves with `--no-token` (after 0.8.15) needs neither; suggest that only if the person asks for it.
+  serves with `--no-token` (0.8.16 or later) needs neither; suggest that only if the person asks for it.
 - To call the simulator over HTTP without `stupidsim`, see
   https://github.com/stephancill/stupid-simulator/blob/main/docs/http-api.md.
 - `app-switcher`, `notification`, `push --verify`, `view`, `doctor`, a `pinch` at an angle, and

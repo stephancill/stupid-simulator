@@ -3,6 +3,15 @@
 The appcast generator reads this file. Each release is a `## <version>` heading, and everything
 under it until the next heading becomes that version's release notes in the update feed.
 
+## 0.8.16
+
+- `stupidsim-linux serve --no-token` lets anyone who can reach the address use the simulators, and nothing else on the
+  machine, until you press Control-C. `stupidsim --host` then works without `connect`. For networks you trust.
+- `stupidsim-linux serve --listen` works on a single address, such as a VPN's or a tailnet's. It failed on any but
+  `0.0.0.0` and `127.0.0.1`.
+- New documentation: the [HTTP API](https://github.com/stephancill/stupid-simulator/blob/main/docs/http-api.md), for
+  driving a simulator from any language without `stupidsim`.
+
 ## 0.8.15
 
 - Drive simulators on another machine: `--host <address>` on any command, or `$STUPIDSIM_HOST`, uses

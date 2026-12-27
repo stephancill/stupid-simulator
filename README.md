@@ -113,7 +113,7 @@ saves about a second a command. To watch in a browser, run `x86sim serve link` o
 
 With `--no-token`, skip `stupidsim connect`: anyone who can reach the address can use the simulators, though still
 nothing else on that machine, until you press Control-C. Use it only on a network you trust. It and a VPN's address
-alone need a version after 0.8.15.
+alone need 0.8.16 or later.
 
 To drive a simulator without `stupidsim`, from a script or another language, see the [HTTP API](docs/http-api.md).
 
