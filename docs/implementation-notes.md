@@ -13,8 +13,17 @@ as a `.app` and in a `.zip`. Not tried: from a Mac (that code builds there but w
 through an HTTPS proxy, and delivering a `push`.
 
 - **The network is not stupidsim's business.** The address is whatever name reaches the server. The way in is a
-  devices-only agent token (`x86sim serve link --agent --devices`), at most 30 days, which x86Sim refuses for anything
-  but device tools.
+  devices-only agent token, at most 30 days, which x86Sim refuses for anything but device tools. `serve` asks the
+  server's `/api/links` for it where the server listens: `x86sim serve link` always asks 127.0.0.1, so in 0.8.15 `serve`
+  failed on any other single address, such as a VPN's.
+- **`serve --no-token` is a relay**, since x86Sim takes no caller from the network without a token. x86Sim stays on
+  loopback, where it takes a request without a token or proxy headers for the owner's. So the relay rebuilds each request
+  with its own devices-only token and `X-Forwarded-For`, serves only `/mcp`, sends one request a connection, and refuses
+  anything with an `Origin`: without a token, that is all that stops a web page (also by DNS rebinding). Tried and
+  refused: both of those, `/api` directly, by path traversal and by a second pipelined request, two body lengths, a
+  chunked body, and host files or host tools through a tool call.
+- **[http-api.md](http-api.md)'s examples were run from the page itself**, with a token and without. x86Sim 0.19.1's
+  `batch` tool panics for every input, also over stdio, so the page leaves it out.
 - **curl, not URLSession**: FoundationNetworking would add libcurl and libxml2 to the static Linux build. The token and
   the request go to curl on standard input, since a process's arguments are readable by other users.
 - **One session, kept in `~/.config/stupidsim/sessions.json`.** x86Sim allows 16 at a time and ends one after five idle

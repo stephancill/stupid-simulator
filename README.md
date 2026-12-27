@@ -91,7 +91,7 @@ One Linux machine can run the simulators while lighter ones, a Mac included, use
 them: a LAN, a VPN, a tailnet. Where the simulator is booted:
 
 ```sh
-stupidsim-linux serve --listen 0.0.0.0:7380   # prints a token
+stupidsim-linux serve --listen 0.0.0.0:7380   # prints a token; or add --no-token to let anyone in
 ```
 
 On the other machine, which needs `stupidsim` and no Xcode or x86Sim:
@@ -106,9 +106,16 @@ stupidsim screenshot
 
 `install` sends the app from the machine you run it on. The token controls that machine's simulators and nothing else
 there, and works for 30 days or `--ttl`. The connection is plain HTTP, so on a network you do not trust, listen only on
-a VPN's address or put an HTTPS proxy in front and connect to its `https://` address. To cancel a token early, open
+a VPN's address (`--listen 100.64.0.5:7380`) or put [an HTTPS proxy](docs/http-api.md#https) in front and connect to its
+`https://` address. To cancel a token early, open
 the control link from `x86sim serve status` and look under Share; `x86sim serve rotate` does not cancel it. Set `$STUPIDSIM_UDID` too: it
 saves about a second a command. To watch in a browser, run `x86sim serve link` on the machine with the simulators.
+
+With `--no-token`, skip `stupidsim connect`: anyone who can reach the address can use the simulators, though still
+nothing else on that machine, until you press Control-C. Use it only on a network you trust. It and a VPN's address
+alone need a version after 0.8.15.
+
+To drive a simulator without `stupidsim`, from a script or another language, see the [HTTP API](docs/http-api.md).
 
 Not available remotely: `app-switcher`, `notification`, `push --verify`, `ui-tree --at`, `--app` and `--focused`, a
 pinch at an angle, and web page content that x86Sim's own tree leaves out.

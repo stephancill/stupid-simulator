@@ -61,9 +61,12 @@ stupidsim launch com.example.myapp
 stupidsim wait --label "Sign in"               # then the usual loop
 ```
 
-- **"No token is saved" or "refused the token" needs the person**: they run `stupidsim-linux serve
+- **"asks for a token" or "refused the token" needs the person**: they run `stupidsim-linux serve
   --listen <address>:7380` on that machine, then `stupidsim connect simbox:7380` on this one, which
-  asks for the token. Never ask for the token in chat or put it on a command line.
+  asks for the token. Never ask for the token in chat or put it on a command line. A machine that
+  serves with `--no-token` (after 0.8.15) needs neither; suggest that only if the person asks for it.
+- To call the simulator over HTTP without `stupidsim`, see
+  https://github.com/stephancill/stupid-simulator/blob/main/docs/http-api.md.
 - `app-switcher`, `notification`, `push --verify`, `view`, `doctor`, a `pinch` at an angle, and
   `ui-tree` with `--at`, `--app` or `--focused` do not work remotely and say so. After a `push`,
   take a `screenshot` to see the banner.
