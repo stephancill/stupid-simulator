@@ -53,6 +53,10 @@ struct List: ParsableCommand {
             print("\(name)  \(runtime)  \(state)  \(device.udid)\(unavailable)")
         }
         print("")
+        if let host = try RemoteAddress.selected() {
+            print("\(devices.count) device\(devices.count == 1 ? "" : "s") on \(host.base)")
+            return
+        }
         #if os(macOS)
         print("\(devices.count) device\(devices.count == 1 ? "" : "s") via \(source.rawValue)")
         #else
@@ -62,6 +66,7 @@ struct List: ParsableCommand {
 
     private func read() throws -> [DeviceInfo] {
         #if os(macOS)
+        if let address = try RemoteAddress.selected() { return try RemoteHost(address: address).devices() }
         switch source {
         case .adapter:
             return try AdapterFactory.make(for: XcodeLocator.locate()).devices()

@@ -7,6 +7,9 @@ machines (cloud agent sessions, CI), and records what an app needs from the iOS 
         the translation cache and a booted-once device, boot it and wait for the home screen.
     stupidsim-linux boot [--device NAME] [--metal auto|gpu|software]
     stupidsim-linux shutdown [--device NAME]
+    stupidsim-linux serve --listen ADDRESS:PORT [--ttl 30d]
+        Let other machines drive this one's simulators: starts x86Sim's server there and prints the token
+        `stupidsim connect` asks for.
     stupidsim-linux trace begin [--device NAME]
         Shut the device down, mark every runtime file unread, and boot it again. Then use the app.
     stupidsim-linux trace end NAME [--base base]
@@ -75,6 +78,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import stat
 import struct
 import subprocess
@@ -1470,6 +1474,38 @@ def object_text(key):
     return store_get(key).decode()
 
 
+def serve(listen, ttl):
+    """x86Sim's own server, and a link that can drive this machine's simulators and nothing else on it."""
+    result = run_x86sim(["serve", "--bg", "--listen", listen], check=False, capture=True)
+    if result.returncode != 0:
+        fail(f"x86sim serve did not start: {result.stdout.strip()[-2000:]}")
+    # A server that is already running answers for --bg, whatever address it listens on.
+    status = run_x86sim(["serve", "status"], capture=True).stdout
+    listening = re.search(r"listening on (\S+)", status)
+    if not listening or listening.group(1) != listen:
+        fail(f"x86Sim's server is already running on {listening.group(1) if listening else 'another address'}, not {listen}: "
+             "stop it with `x86sim serve stop`, then run this again")
+    link = run_x86sim(["serve", "link", "--agent", "--devices", "--ttl", ttl], capture=True).stdout
+    token = re.search(r"Bearer ([^\"'\s]+)", link)
+    if not token:
+        fail("x86sim serve link printed no agent token")  # not its output, which could hold one in another form
+    expires = re.search(r"expires in (\d+) min", link)  # as asked for: the server caps it at 30 days
+    lasts = f" for {min(int(expires.group(1)) / 1440, 30):.3g} days" if expires else ""
+    port = listen.rsplit(":", 1)[-1]
+    host = f"{socket.gethostname()}:{port}"
+    print(f"""Serving this machine's simulators on {listen}. On another machine that can reach it:
+
+  stupidsim connect {host}
+  stupidsim --host {host} list
+
+connect asks for this token, which can drive the simulators here{lasts}:
+
+  {token.group(1)}
+
+To watch in a browser, or cancel a token (under Share), open the control link from: x86sim serve status
+To stop serving: x86sim serve stop""")
+
+
 def main():
     parser = argparse.ArgumentParser(prog="stupidsim-linux", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -1489,6 +1525,10 @@ def main():
     for command in ("mount", "unmount"):
         p = commands.add_parser(command)
         p.add_argument("--device", default=DEFAULT_DEVICE)
+    p = commands.add_parser("serve", help="let other machines drive this one's simulators, with stupidsim --host")
+    p.add_argument("--listen", required=True, metavar="ADDRESS:PORT",
+                   help="the address to accept connections on, such as 0.0.0.0:7380 for every network this machine is on")
+    p.add_argument("--ttl", default="30d", help="how long the token works, at most 30d (default: 30d)")
     p = commands.add_parser("lazy-serve", help=argparse.SUPPRESS)
     p.add_argument("runtime")
     p.add_argument("--uid", type=int, default=os.getuid())
@@ -1512,6 +1552,8 @@ def main():
         boot(a.device, a.metal)
     elif a.command == "shutdown":
         shutdown(a.device)
+    elif a.command == "serve":
+        serve(a.listen, a.ttl)
     elif a.command in ("mount", "unmount"):
         runtime = device_runtime(device_dir(a.device))
         if not is_lazy(runtime):

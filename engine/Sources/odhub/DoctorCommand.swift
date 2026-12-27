@@ -8,6 +8,12 @@ struct Doctor: ParsableCommand {
         abstract: "Report the active Xcode (on Linux, x86Sim), the simulator frameworks and what resolves from them."
     )
 
+    func validate() throws {
+        if let host = try RemoteAddress.selected() {
+            throw ValidationError("doctor checks this machine only. `\(Brand.commandName) list` shows whether \(host.base) answers.")
+        }
+    }
+
     #if os(macOS)
     func run() throws {
         let install = try XcodeLocator.locate()

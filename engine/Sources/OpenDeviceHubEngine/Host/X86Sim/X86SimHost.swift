@@ -44,7 +44,7 @@ public struct X86SimHost: SimulatorHost {
 
     public func setOrientation(_ orientation: DeviceOrientation, udid: String) throws {
         let device = try bootedDevice(udid)
-        let reached = try requestOrientation(orientation.rawValue, device: device)
+        let reached = try requestOrientation(Self.simhidName(orientation), device: device)
         guard reached == orientation else {
             throw X86SimError.failed("The device stayed in \(reached.rawValue) when turned to \(orientation.rawValue).")
         }
@@ -76,13 +76,24 @@ public struct X86SimHost: SimulatorHost {
         throw X86SimError.failed("simhid did not report the device's orientation within 2 s.")
     }
 
-    /// simhid writes UIDeviceOrientation's names, which are DeviceOrientation's raw values. A
-    /// device that has not been turned since it booted reports "unknown", and its interface is
+    /// simhid takes and writes UIDeviceOrientation's names, which say which way the device was turned.
+    /// DeviceOrientation says which way the picture turns, so the two landscapes swap, as in
+    /// DevicectlService. Checked against the screen itself on x86Sim 0.19.1: turned to simhid's
+    /// landscapeLeft, an app draws its top along the framebuffer's right edge.
+    static func simhidName(_ orientation: DeviceOrientation) -> String {
+        switch orientation {
+        case .landscapeLeft: "landscapeRight"
+        case .landscapeRight: "landscapeLeft"
+        case .portrait, .portraitUpsideDown: orientation.rawValue
+        }
+    }
+
+    /// A device that has not been turned since it booted reports "unknown", and its interface is
     /// portrait (x86Sim 0.3.0). faceUp and faceDown say nothing about the interface, so they are
     /// not taken as an orientation.
     static func orientation(named text: String) -> DeviceOrientation? {
         let name = text.split(whereSeparator: \.isWhitespace).first.map(String.init) ?? ""
-        return name == "unknown" ? .portrait : DeviceOrientation(rawValue: name)
+        return name == "unknown" ? .portrait : DeviceOrientation.allCases.first { simhidName($0) == name }
     }
 
     private static func modificationDate(_ file: URL) -> Date? {
@@ -169,5 +180,13 @@ public struct X86SimHost: SimulatorHost {
 
     public func pasteboard(_ udid: String) throws -> String {
         try guest().pasteboard(device: bootedDevice(udid))
+    }
+
+    public func installApp(_ app: URL, udid: String) throws -> String {
+        try install.run(["install", app.path], device: bootedDevice(udid)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public func launchApp(_ bundleID: String, arguments: [String], udid: String) throws {
+        try install.run(["launch", bundleID] + arguments, device: bootedDevice(udid))
     }
 }

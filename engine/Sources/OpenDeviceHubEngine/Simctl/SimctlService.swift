@@ -196,6 +196,18 @@ extension SimctlService {
         ["simctl", "install", udid, app.path(percentEncoded: false)]
     }
 
+    static func launchArguments(udid: String, bundleID: String, arguments: [String]) -> [String] {
+        ["simctl", "launch", udid, bundleID] + arguments
+    }
+
+    public func launch(_ bundleID: String, arguments: [String], udid: String) throws {
+        let command = Self.launchArguments(udid: udid, bundleID: bundleID, arguments: arguments)
+        let result = try ProcessRunner.run("/usr/bin/xcrun", command)
+        guard result.status == 0 else {
+            throw EngineError.simctl(args: Array(command.dropFirst()), code: result.status, stderr: result.standardError)
+        }
+    }
+
     static func addMediaArguments(udid: String, files: [URL]) -> [String] {
         ["simctl", "addmedia", udid] + files.map { $0.path(percentEncoded: false) }
     }

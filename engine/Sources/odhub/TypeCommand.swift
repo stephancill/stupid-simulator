@@ -41,6 +41,10 @@ struct Type: AsyncParsableCommand {
         guard let keys = KeyboardMap.keys(forTyping: text) else {
             throw ValidationError("That text contains a character with no key on a US keyboard.")
         }
+        if let session = session as? any TextInputSession {
+            try await session.type(text)
+            return keys.count
+        }
         for key in keys {
             if key.shifted {
                 try await session.key(KeyEvent(phase: .down, usage: KeyboardMap.leftShiftUsage))

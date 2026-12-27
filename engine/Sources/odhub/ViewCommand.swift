@@ -36,6 +36,9 @@ struct View: AsyncParsableCommand {
         guard !udids.isEmpty else {
             throw ValidationError("Pass at least one simulator UDID.")
         }
+        if let host = try RemoteAddress.selected() {
+            throw ValidationError("A remote simulator is viewed in a browser: open the link `x86sim serve link` prints on \(host.base).")
+        }
     }
 
     #if os(macOS)

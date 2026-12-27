@@ -35,6 +35,7 @@ let portableEngineTests = [
     "ExecutableLocatorTests.swift",
     "KeyboardMapTests.swift",
     "KeyChordTests.swift",
+    "Remote",
     "SystemGestureTests.swift",
     "TouchPathTests.swift",
     "TwoFingerGestureTests.swift",

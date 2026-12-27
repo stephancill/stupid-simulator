@@ -41,6 +41,16 @@ public protocol SimulatorHost: Sendable {
     func push(_ payload: String, bundleID: String?, udid: String) throws
     func setPasteboard(_ text: String, udid: String) throws
     func pasteboard(_ udid: String) throws -> String
+    /// Installs a build, a `.app` or whatever else the host takes, and returns its bundle identifier
+    /// or what the host said in place of one.
+    func installApp(_ app: URL, udid: String) throws -> String
+    /// Opens an installed app, failing when it does not start.
+    func launchApp(_ bundleID: String, arguments: [String], udid: String) throws
+}
+
+/// An input session that can take a whole text at once, where a request for each key is slow.
+public protocol TextInputSession: InputSession {
+    func type(_ text: String) async throws
 }
 
 extension SimulatorHost {
@@ -67,13 +77,14 @@ extension SimulatorHost {
 }
 
 public enum SimulatorHosts {
-    /// The host this build drives: CoreSimulator through the active Xcode on a Mac, x86Sim
-    /// elsewhere.
+    /// The machine `--host` or `$STUPIDSIM_HOST` names, or else this one: CoreSimulator through the
+    /// active Xcode on a Mac, x86Sim elsewhere.
     public static func current() throws -> any SimulatorHost {
+        if let address = try RemoteAddress.selected() { return try RemoteHost(address: address) }
         #if os(macOS)
-        try XcodeSimulatorHost()
+        return try XcodeSimulatorHost()
         #else
-        try X86SimHost()
+        return try X86SimHost()
         #endif
     }
 }

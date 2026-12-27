@@ -74,6 +74,10 @@ struct Push: AsyncParsableCommand {
     }
 
     func run() async throws {
+        // Refused before anything is sent, rather than once the push is already on screen.
+        if verify, try RemoteAddress.selected() != nil {
+            throw RemoteError.unsupported(what: "Checking that the banner appeared (--verify)")
+        }
         let host = try SimulatorHosts.current()
         var json = try payloadJSON()
         // Read before the extension runs: one that replaces userInfo drops the payload's

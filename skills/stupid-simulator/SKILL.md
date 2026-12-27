@@ -44,6 +44,14 @@ there reports x86Sim, the in-device helper and each device's frames. Differences
   (`~/.local/share/stupidsim/x86sim/AppRun x86sim launch|install|openurl|location|privacy ...`,
   with `X86SIM_DEVICE` set to the device's directory) follows simctl's.
 
+### A simulator on another machine
+
+With `$STUPIDSIM_HOST` set, or `--host <address>` on a command, every command drives the simulators of that machine,
+with the same arguments and output. `stupidsim install <App.app>` sends an app from this machine and installs it;
+`stupidsim launch <bundle-id> [-- args]` opens it. Set `$STUPIDSIM_UDID` from `stupidsim list`: it saves about a second
+a command. "No token is saved" or "refused the token" needs the person: they run `stupidsim-linux serve` there and
+`stupidsim connect <address>` here. `xcrun simctl` and `x86sim` never reach a remote device.
+
 ### A throwaway Linux machine (Claude Code cloud session, CI)
 
 No Mac, Xcode or credentials needed: a public store holds the runtime files a boot reads, a warm

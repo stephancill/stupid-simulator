@@ -85,6 +85,34 @@ from the package, loaded into WebKit's page processes, reads them (on a Mac neit
 AXRuntime lists them). `stupidsim-linux boot` sets that up; a device started another way lists no
 web content. `STUPIDSIM_WEBAX=0` leaves it out.
 
+#### Drive a simulator on another machine
+
+One Linux machine can run the simulators while lighter ones, a Mac included, use them over any network that joins
+them: a LAN, a VPN, a tailnet. Where the simulator is booted:
+
+```sh
+stupidsim-linux serve --listen 0.0.0.0:7380   # prints a token
+```
+
+On the other machine, which needs `stupidsim` and no Xcode or x86Sim:
+
+```sh
+stupidsim connect simbox:7380                 # asks for the token, and saves it for you alone
+export STUPIDSIM_HOST=simbox:7380             # or --host simbox:7380 on one command
+stupidsim install build/MyApp.app && stupidsim launch com.example.MyApp
+stupidsim tap --label "Sign in" --verify
+stupidsim screenshot
+```
+
+`install` sends the app from the machine you run it on. The token controls that machine's simulators and nothing else
+there, and works for 30 days or `--ttl`. The connection is plain HTTP, so on a network you do not trust, listen only on
+a VPN's address or put an HTTPS proxy in front and connect to its `https://` address. To cancel a token early, open
+the control link from `x86sim serve status` and look under Share; `x86sim serve rotate` does not cancel it. Set `$STUPIDSIM_UDID` too: it
+saves about a second a command. To watch in a browser, run `x86sim serve link` on the machine with the simulators.
+
+Not available remotely: `app-switcher`, `notification`, `push --verify`, `ui-tree --at`, `--app` and `--focused`, a
+pinch at an angle, and web page content that x86Sim's own tree leaves out.
+
 #### Throwaway machines: cloud agent sessions and CI
 
 Fetching and unpacking an iOS runtime from Apple, then booting a new device, takes about 20

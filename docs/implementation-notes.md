@@ -3,6 +3,39 @@
 What stupid simulator changes relative to upstream [OpenDeviceHub](https://github.com/Mastersam07/OpenDeviceHub) (forked from `dev` at `e50f07f`,
 v0.2.0), and what has been verified where. Newest first.
 
+## Simulators on another machine (`--host`)
+
+`RemoteHost` is a third `SimulatorHost`, so the commands are the same code. It calls the tools x86Sim's server offers
+to agents (MCP over HTTP at `/mcp`); nothing of stupidsim's runs on the server. Verified with x86Sim 0.19.1 and iOS
+27.2, from the same machine through its network address: `list`, `ui-tree`, `wait`, `tap`, `swipe`, `pinch`, `type`,
+`key`, `button`, `rotate`, `paste`, `copy`, `screenshot`, `--verify`, and `install` and `launch` of a small UIKit app
+as a `.app` and in a `.zip`. Not tried: from a Mac (that code builds there but was not compiled or run), an `.ipa`,
+through an HTTPS proxy, and delivering a `push`.
+
+- **The network is not stupidsim's business.** The address is whatever name reaches the server. The way in is a
+  devices-only agent token (`x86sim serve link --agent --devices`), at most 30 days, which x86Sim refuses for anything
+  but device tools.
+- **curl, not URLSession**: FoundationNetworking would add libcurl and libxml2 to the static Linux build. The token and
+  the request go to curl on standard input, since a process's arguments are readable by other users.
+- **One session, kept in `~/.config/stupidsim/sessions.json`.** x86Sim allows 16 at a time and ends one after five idle
+  minutes, so one per command would soon be refused. Commands at the same time share it, so request ids are random: with
+  a fixed id, one of four parallel commands got another's answer and the rest none until they timed out.
+- **Whole gestures.** The server takes a tap or a swipe, not touch events, so `RemoteInputSession` gathers a contact
+  until it lifts. A command that has no equivalent there fails and says so.
+- **Times**, on 4 vCPUs without a network between: `ui-tree` 0.2 s, `tap --label` 0.55 s, screenshot 0.08 s, `launch`
+  3 to 5 s, `install` 2 to 23 s. Finding the only booted device costs 1 s more (`phones_list`); `$STUPIDSIM_UDID`
+  avoids it.
+
+### The two landscapes were swapped on Linux
+
+simhid names orientations as UIDeviceOrientation does, by how the device was turned; `DeviceOrientation` says how the
+picture turns, so left and right swap, as `DevicectlService` already did on a Mac. `X86SimHost` now translates both
+ways, and `rotate landscapeLeft` turns the picture as on a Mac. Checked against the pixels: remotely, a button drawn at
+0.30, 0.23 and at 0.70, 0.77 of the framebuffer is where `ui-tree` says.
+
+Still wrong on the Linux machine itself: stupidsim-guest's frames are in the framebuffer's space already, and `ui-tree`
+and `tap --label` turn them a second time, so both miss in landscape (Safari and a small UIKit app). Portrait is right.
+
 ## AWS Lambda MicroVMs
 
 `stupidsim-linux` 0.8.14 runs unchanged on AWS Lambda MicroVMs (x86-64, us-east-1), and copies start from a memory

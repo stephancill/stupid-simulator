@@ -103,5 +103,14 @@ public struct XcodeSimulatorHost: SimulatorHost {
     public func pasteboard(_ udid: String) throws -> String {
         try simctl.pasteboardPaste(udid: udid)
     }
+
+    public func installApp(_ app: URL, udid: String) throws -> String {
+        try simctl.perform(.installApp(app), udid: udid)
+        return Bundle(url: app)?.bundleIdentifier ?? app.lastPathComponent
+    }
+
+    public func launchApp(_ bundleID: String, arguments: [String], udid: String) throws {
+        try simctl.launch(bundleID, arguments: arguments, udid: udid)
+    }
 }
 #endif

@@ -50,9 +50,13 @@ import Testing
     }
 
     @Test func orientationNamesAreDeviceOrientations() {
-        #expect(X86SimHost.orientation(named: "landscapeLeft\n") == .landscapeLeft)
+        #expect(X86SimHost.orientation(named: "landscapeLeft\n") == .landscapeRight)
+        #expect(X86SimHost.orientation(named: "landscapeRight") == .landscapeLeft)
         #expect(X86SimHost.orientation(named: "portraitUpsideDown") == .portraitUpsideDown)
         #expect(X86SimHost.orientation(named: "unknown") == .portrait)
         #expect(X86SimHost.orientation(named: "faceUp") == nil)
+        for orientation in DeviceOrientation.allCases {
+            #expect(X86SimHost.orientation(named: X86SimHost.simhidName(orientation)) == orientation)
+        }
     }
 }
