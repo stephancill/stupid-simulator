@@ -105,7 +105,10 @@ public struct X86SimHost: SimulatorHost {
     /// that up): AXRuntime stops at the web view.
     public func accessibilityTree(_ udid: String, springboard: Bool) throws -> AccessibilityElement {
         let device = try bootedDevice(udid)
-        var (tree, pid) = try guest().treeAndPID(springboard: springboard, device: device)
+        let (native, pid) = try guest().treeAndPID(springboard: springboard, device: device)
+        var tree = FramebufferSpace(
+            bounds: native.frame, orientation: try requestOrientation(nil, device: device)
+        ).shown(native)
         if !springboard, let pid {
             tree.children += WebPageReader(device: device).elements(hostPID: pid, screen: tree.frame)
         }
@@ -113,11 +116,25 @@ public struct X86SimHost: SimulatorHost {
     }
 
     public func accessibilityElement(_ udid: String, at shown: CGPoint) throws -> AccessibilityHit? {
-        try guest().element(at: shown, device: bootedDevice(udid))
+        let device = try bootedDevice(udid)
+        let orientation = try requestOrientation(nil, device: device)
+        let native = CoordinateMapper.portraitNativePoint(from: shown, orientation: orientation)
+        guard let hit = try guest().element(at: native, device: device) else { return nil }
+        let space = FramebufferSpace(bounds: hit.screen, orientation: orientation)
+        return AccessibilityHit(element: space.shown(hit.element), screen: space.shownBounds)
     }
 
     public func notificationBanner(_ udid: String) throws -> NotificationBanner? {
-        try guest().banner(device: bootedDevice(udid))
+        let device = try bootedDevice(udid)
+        return try banner(device: device, orientation: requestOrientation(nil, device: device))
+    }
+
+    private func banner(device: X86SimDevice, orientation: DeviceOrientation) throws -> NotificationBanner? {
+        guard var banner = try guest().banner(device: device) else { return nil }
+        let space = FramebufferSpace(bounds: banner.screen, orientation: orientation)
+        banner.frame = space.shown(banner.frame)
+        banner.screen = space.shownBounds
+        return banner
     }
 
     /// By gesture, as a person does it: swiping the banner up dismisses it. AXRuntime offers the
@@ -130,26 +147,27 @@ public struct X86SimHost: SimulatorHost {
             throw X86SimError.unsupported(what: "Expanding a notification (and so replying to one)")
         }
         let device = try bootedDevice(udid)
-        guard let banner = try guest().banner(device: device) else {
+        let orientation = try requestOrientation(nil, device: device)
+        guard let banner = try banner(device: device, orientation: orientation) else {
             throw X86SimError.failed("No notification banner is showing.")
         }
         guard banner.actions.contains(action.rawValue) else {
             throw X86SimError.failed("The banner does not offer \(action.rawValue); it offers \(banner.actions.joined(separator: ", ")).")
         }
-        let orientation = try requestOrientation(nil, device: device)
-        guard let centre = banner.normalizedCenter(orientation: orientation) else {
+        guard let centre = banner.normalizedCenter() else {
             throw X86SimError.failed("The banner is not on screen.")
         }
-        let end = CGPoint(x: centre.x, y: 0)
+        // Up as the guest shows it, then turned to where the digitizer has it.
+        let path = TouchPath.points(from: centre, to: CGPoint(x: centre.x, y: 0), steps: 16)
+            .map { CoordinateMapper.portraitNativePoint(from: $0, orientation: orientation) }
         let connection = try SimHIDConnection(socket: device.inputSocket)
         defer { connection.close() }
-        let path = TouchPath.points(from: centre, to: end, steps: 16)
         try connection.send(try SimHIDConnection.lines(for: TouchEvent(phase: .began, points: [path[0]])))
         for point in path.dropFirst() {
             Thread.sleep(forTimeInterval: 0.016)
             try connection.send(try SimHIDConnection.lines(for: TouchEvent(phase: .moved, points: [point])))
         }
-        try connection.send(try SimHIDConnection.lines(for: TouchEvent(phase: .ended, points: [end])))
+        try connection.send(try SimHIDConnection.lines(for: TouchEvent(phase: .ended, points: [path[path.count - 1]])))
     }
 
     public func screenshot(_ udid: String) throws -> Data {

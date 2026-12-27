@@ -33,8 +33,16 @@ picture turns, so left and right swap, as `DevicectlService` already did on a Ma
 ways, and `rotate landscapeLeft` turns the picture as on a Mac. Checked against the pixels: remotely, a button drawn at
 0.30, 0.23 and at 0.70, 0.77 of the framebuffer is where `ui-tree` says.
 
-Still wrong on the Linux machine itself: stupidsim-guest's frames are in the framebuffer's space already, and `ui-tree`
-and `tap --label` turn them a second time, so both miss in landscape (Safari and a small UIKit app). Portrait is right.
+### Landscape taps missed on Linux
+
+stupidsim-guest's frames are in the framebuffer's points, portrait whichever way the device is turned, where a Mac's
+are as the guest shows them. `ui-tree` and `tap --label` turned them again and missed. `FramebufferSpace` now converts
+the tree, the element at a point and the banner where they enter `X86SimHost`. Web page elements, which WebKit reports
+as shown, are left as they are. Checked on iOS 27.2 against the pixels in portrait and both landscapes: Safari's
+toolbar, a button in a web page, `ui-tree --at`, and `notification dismiss`; a UIKit app's button also after turning to
+upside down, which an iPhone's interface does not follow.
+
+Not handled: a web page in an app that does not follow the device's turn. Its elements are taken as turned.
 
 ## AWS Lambda MicroVMs
 
